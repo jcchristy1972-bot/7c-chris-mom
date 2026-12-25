@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d261f" />
+    <title>Chris Mom &amp; Chris Child — 7 Cousins Secret Portal</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <!-- Subtle festive backdrop -->
+    <div class="ambient-bg" aria-hidden="true">
+      <div class="glow glow-top"></div>
+      <div class="glow glow-bottom"></div>
+      <div class="snow-layer" id="snow-layer"></div>
+    </div>
+
+    <main class="shell">
+      <header class="brand-header">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
+            <circle cx="24" cy="24" r="21" stroke="#c99c4d" stroke-width="1.4" stroke-dasharray="2 3" />
+            <path
+              d="M24 8.5L26.8 17.6L36.2 17.6L28.6 23.1L31.4 32.1L24 26.6L16.6 32.1L19.4 23.1L11.8 17.6L21.2 17.6L24 8.5Z"
+              fill="rgba(201,156,77,0.16)"
+              stroke="#e0b96c"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
+            <circle cx="24" cy="21.5" r="2.2" fill="#e0b96c" />
+          </svg>
+        </div>
+        <h1 class="brand-title">Chris Mom &amp; Chris Child</h1>
+        <p class="brand-tagline">Draw on paper. Unlock your private portal. Send &amp; complete secret tasks.</p>
+      </header>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- Crypto unavailable warning -->
+      <section id="crypto-warning" class="paper-card warning-card hidden">
+        <h2>Secure connection needed</h2>
+        <p id="crypto-warning-text"></p>
+      </section>
+
+      <!-- Loading -->
+      <section id="view-loading" class="paper-card center-card">
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="muted">Opening your Christmas circle…</p>
+      </section>
+
+      <!-- VIEW 1: Create Circle -->
+      <section id="view-create" class="paper-card hidden">
+        <div id="resume-banner" class="resume-banner hidden">
+          <div>
+            <span class="mini-label">Recent circle</span>
+            <strong id="resume-title">7 Cousins Christmas</strong>
+          </div>
+          <button type="button" id="btn-resume" class="btn btn-gold-soft btn-sm">Open →</button>
+        </div>
+
+        <div class="card-head">
+          <h2>Create Your Cousin Circle</h2>
+          <p class="muted">
+            After picking names on paper slips, enter all 7 cousins below to create everyone's private PIN-locked portal.
+          </p>
+        </div>
+
+        <form id="create-form" novalidate>
+          <div class="field-group">
+            <label for="input-title">Circle Name</label>
+            <input
+              id="input-title"
+              type="text"
+              maxlength="80"
+              placeholder="7 Cousins Christmas"
+              value="7 Cousins Christmas"
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="input-note">Optional Note <span class="label-hint">(budget / reveal date)</span></label>
+            <input
+              id="input-note"
+              type="text"
+              maxlength="120"
+              placeholder="e.g., Gift budget ₹500 • Reveal Jan 1"
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="names-header">
+            <label>Cousins (<span id="name-count">7</span>)</label>
+            <div class="count-controls">
+              <button type="button" id="btn-remove-name" class="icon-pill" aria-label="Remove last cousin slot">−</button>
+              <button type="button" id="btn-add-name" class="icon-pill" aria-label="Add another cousin slot">+</button>
+            </div>
+          </div>
+          <div id="names-list" class="names-grid"></div>
+
+          <p id="create-error" class="form-error hidden" role="alert"></p>
+
+          <button type="submit" id="btn-create" class="btn btn-primary btn-block">
+            Create Secret Portals
+          </button>
+        </form>
+      </section>
+
+      <!-- VIEW 2: Circle Lobby (All 7 Portals) -->
+      <section id="view-lobby" class="hidden">
+        <!-- One-time host banner -->
+        <div id="host-created-banner" class="paper-card host-banner hidden">
+          <div class="banner-top">
+            <span class="badge badge-gold">Portals Created</span>
+            <button type="button" id="btn-dismiss-banner" class="btn-icon-close" aria-label="Dismiss banner">×</button>
+          </div>
+          <h3>Share this link with your cousins</h3>
+          <p class="muted small">Each cousin taps their name, sets a 4-digit PIN, picks their child from the paper slip, and starts the game.</p>
+          <div class="copy-row">
+            <input id="share-url-input" type="text" readonly aria-label="Shareable invite link" />
+            <button type="button" id="btn-copy-link" class="btn btn-gold btn-sm">Copy</button>
+          </div>
+          <div class="share-actions">
+            <a id="btn-whatsapp-share" class="btn btn-whatsapp btn-sm" target="_blank" rel="noopener noreferrer">
+              Share on WhatsApp
+            </a>
+          </div>
+          <div class="host-code-box">
+            <div class="host-code-head">
+              <span class="mini-label">Host Control Code (save this)</span>
+              <button type="button" id="btn-copy-host-code" class="link-btn">Copy</button>
+            </div>
+            <code id="host-code-display"></code>
+            <p class="tiny muted">
+              Only for resetting a forgotten PIN or starting over. It can <strong>never</strong> see anyone's Chris Child or tasks.
+            </p>
+          </div>
+        </div>
+
+        <div class="paper-card room-card">
+          <div class="room-top">
+            <div>
+              <span id="lobby-status-badge" class="badge badge-open">Game Lobby</span>
+              <h2 id="room-title">7 Cousins Christmas</h2>
+              <p id="room-note" class="room-note hidden"></p>
+            </div>
+            <button type="button" id="btn-refresh-lobby" class="icon-btn" title="Refresh status" aria-label="Refresh status">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="stats-row">
+            <div class="stat-pill">
+              <strong id="stat-joined">0 / 7</strong>
+              <span>Portals ready</span>
+            </div>
+            <div class="stat-pill">
+              <strong id="stat-tasks">0</strong>
+              <span>Secret tasks</span>
+            </div>
+            <div class="stat-pill">
+              <strong id="stat-done">0</strong>
+              <span>Completed</span>
+            </div>
+          </div>
+
+          <p class="lobby-hint muted small">
+            Tap <strong>your own name</strong> to set your 4-digit PIN or open your private portal.
+          </p>
+
+          <div id="members-grid" class="members-grid"></div>
+
+          <div class="room-footer-actions">
+            <button type="button" id="btn-share-inline" class="link-btn">Copy Invite Link</button>
+            <span class="dot-sep" aria-hidden="true">•</span>
+            <button type="button" id="btn-open-host" class="link-btn">Host Controls</button>
+            <span class="dot-sep" aria-hidden="true">•</span>
+            <button type="button" id="btn-new-circle" class="link-btn">New Circle</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Private Cousin Portal (PIN-unlocked) -->
+      <section id="view-portal" class="hidden">
+        <div class="paper-card portal-card">
+          <div class="portal-header">
+            <div class="portal-identity">
+              <button type="button" id="btn-portal-avatar" class="portal-avatar-btn" title="Upload or change your photo" aria-label="Upload or change your photo">
+                <span id="portal-avatar-inner">?</span>
+                <span class="avatar-cam-badge" aria-hidden="true">📷</span>
+              </button>
+              <div>
+                <span class="badge badge-gold">Private Portal</span>
+                <h2 id="portal-welcome">Welcome!</h2>
+              </div>
+            </div>
+            <div class="portal-top-actions">
+              <button type="button" id="btn-refresh-portal" class="icon-btn" title="Refresh tasks" aria-label="Refresh tasks">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <polyline points="21 3 21 9 15 9" />
+                </svg>
+              </button>
+              <button type="button" id="btn-lock-portal" class="btn btn-gold-soft btn-sm">
+                Lock &amp; Exit
+              </button>
+            </div>
+          </div>
+
+          <!-- Hidden file input for changing avatar inside portal -->
+          <input id="portal-avatar-input" type="file" accept="image/*" class="hidden" />
+
+          <!-- Quick device/profile settings strip -->
+          <div class="portal-quick-bar">
+            <button type="button" id="btn-change-photo" class="quick-pill">
+              <span aria-hidden="true">📷</span>
+              <span id="change-photo-label">Add Photo</span>
+            </button>
+            <button type="button" id="btn-bio-toggle" class="quick-pill hidden">
+              <span aria-hidden="true">🔐</span>
+              <span id="bio-toggle-label">Enable Fingerprint / Face ID</span>
+            </button>
+          </div>
+
+          <!-- Sub-view A: Select Chris Child from paper slip -->
+          <div id="portal-select-child" class="hidden">
+            <div class="select-child-intro">
+              <div class="select-icon" aria-hidden="true">💌</div>
+              <h3>Who did you pick from the paper bowl?</h3>
+              <p class="muted small">
+                Choose your Chris Child below. Your choice is locked with your PIN so <strong>not even the host can see it.</strong>
+              </p>
+            </div>
+
+            <div id="child-picker-grid" class="child-picker-grid"></div>
+
+            <div id="child-confirm-box" class="child-confirm-box hidden">
+              <p class="small">
+                Double-check your paper slip! Confirm <strong id="child-confirm-name"></strong> as your Chris Child?
+              </p>
+              <p id="child-confirm-warn" class="tiny muted hidden">
+                Changing your Chris Child will clear your "Tasks You Gave" history for the previous pick.
+              </p>
+              <div class="confirm-btn-row">
+                <button type="button" id="btn-cancel-child" class="btn btn-gold-soft btn-sm">Cancel</button>
+                <button type="button" id="btn-confirm-child" class="btn btn-crimson btn-sm">Lock In &amp; Start Game</button>
+              </div>
+            </div>
+
+            <div id="cancel-change-wrap" class="center-text hidden" style="margin-top: 12px;">
+              <button type="button" id="btn-back-to-tabs" class="link-btn">← Back to my portal</button>
+            </div>
+          </div>
+
+          <!-- Sub-view B: Active Game Tabs -->
+          <div id="portal-tabs-view" class="hidden">
+            <div class="tab-bar" role="tablist" aria-label="Portal sections">
+              <button type="button" role="tab" id="tab-my-tasks" class="tab-btn is-active" aria-selected="true">
+                Tasks For Me
+                <span id="incoming-badge" class="tab-count hidden">0</span>
+              </button>
+              <button type="button" role="tab" id="tab-my-child" class="tab-btn" aria-selected="false">
+                My Chris Child
+              </button>
+            </div>
+
+            <!-- TAB 1: Incoming Tasks (from my secret Chris Mom) -->
+            <div id="panel-my-tasks" class="tab-panel" role="tabpanel" aria-labelledby="tab-my-tasks">
+              <div id="incoming-empty" class="empty-state hidden">
+                <div class="empty-emoji" aria-hidden="true">🎄</div>
+                <h4>No tasks yet</h4>
+                <p class="muted small">Your secret Chris Mom hasn't dropped a task for you yet. Check back soon!</p>
+              </div>
+              <div id="incoming-tasks-list" class="task-list"></div>
+            </div>
+
+            <!-- TAB 2: Outgoing Tasks (to my Chris Child) -->
+            <div id="panel-my-child" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-my-child">
+              <div class="child-shield-card">
+                <div class="child-shield-main">
+                  <span id="portal-child-avatar" class="child-shield-avatar">🎁</span>
+                  <div>
+                    <span class="mini-label">Your Chris Child</span>
+                    <div class="child-name-row">
+                      <strong id="portal-child-name" class="shielded-name">••••••</strong>
+                      <button type="button" id="btn-toggle-child-name" class="eye-inline-btn">Show</button>
+                    </div>
+                  </div>
+                </div>
+                <button type="button" id="btn-change-child" class="link-btn small-link">Change</button>
+              </div>
+
+              <!-- Waiting if child hasn't set up PIN yet -->
+              <div id="child-not-ready-box" class="info-banner hidden">
+                <strong>Waiting for your child to join</strong>
+                <p class="tiny">
+                  Ask them to set up their portal PIN first. Once they do, you'll be able to send them encrypted secret tasks right here!
+                </p>
+              </div>
+
+              <!-- Task composer -->
+              <form id="send-task-form" class="composer-card" novalidate>
+                <label for="task-text-input">Give a Secret Task</label>
+                <textarea
+                  id="task-text-input"
+                  rows="3"
+                  maxlength="280"
+                  placeholder="Write a fun secret task for your Chris Child…"
+                ></textarea>
+
+                <div class="day-chips" id="day-chips" role="group" aria-label="Task tag">
+                  <button type="button" class="chip is-selected" data-day="Anytime">Anytime</button>
+                  <button type="button" class="chip" data-day="Day 1">Day 1</button>
+                  <button type="button" class="chip" data-day="Day 2">Day 2</button>
+                  <button type="button" class="chip" data-day="Day 3">Day 3</button>
+                  <button type="button" class="chip" data-day="Bonus">Bonus</button>
+                </div>
+
+                <div class="ideas-wrap">
+                  <span class="tiny muted">Quick ideas:</span>
+                  <div class="idea-chips" id="idea-chips">
+                    <button type="button" class="idea-chip">Wear something green today</button>
+                    <button type="button" class="idea-chip">Give 3 genuine compliments</button>
+                    <button type="button" class="idea-chip">Send a funny throwback photo</button>
+                    <button type="button" class="idea-chip">Hum a line of a carol</button>
+                  </div>
+                </div>
+
+                <p id="task-error" class="form-error hidden" role="alert"></p>
+                <button type="submit" id="btn-send-task" class="btn btn-crimson btn-block">
+                  Send Secret Task
+                </button>
+              </form>
+
+              <!-- Sent tasks list -->
+              <div class="sent-section">
+                <div class="sent-header">
+                  <h4>Tasks You Gave</h4>
+                  <span id="sent-count-label" class="muted tiny">0 sent</span>
+                </div>
+                <div id="sent-empty" class="empty-state compact hidden">
+                  <p class="muted small">You haven't sent any tasks yet. Surprise your Chris Child with one above!</p>
+                </div>
+                <div id="sent-tasks-list" class="task-list"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Privacy explanation drawer -->
+      <details class="trust-drawer">
+        <summary>How is this truly secret — even from the host?</summary>
+        <div class="trust-body">
+          <div class="trust-step">
+            <span class="step-num">1</span>
+            <div>
+              <strong>Your PIN never leaves your phone</strong>
+              <p>It locks your personal encryption key right inside your browser. The server only stores a scrambled check value.</p>
+            </div>
+          </div>
+          <div class="trust-step">
+            <span class="step-num">2</span>
+            <div>
+              <strong>Your Chris Child pick is sealed for you only</strong>
+              <p>When you pick your child from the paper slip, it's encrypted with your own key. Nobody — not even the host — can read it.</p>
+            </div>
+          </div>
+          <div class="trust-step">
+            <span class="step-num">3</span>
+            <div>
+              <strong>Anonymous blind task box</strong>
+              <p>Tasks have no sender or recipient ID on the server and are shuffled into one encrypted box. Only your child's portal can unlock their tasks.</p>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <footer class="site-footer">
+        <p>Made for cozy family traditions • Zero-knowledge Web Crypto</p>
+      </footer>
+    </main>
+
+    <!-- MODAL: Set up PIN -->
+    <div id="modal-register" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reg-title">
+      <div class="modal-card">
+        <button type="button" class="modal-close" data-close-modal="modal-register" aria-label="Close">×</button>
+        <span class="badge badge-open">Set Up Portal</span>
+        <h2 id="reg-title">Hi, Cousin!</h2>
+        <p class="muted small">
+          Create a private 4-digit PIN to lock your portal. <strong>Don't forget or share it!</strong>
+        </p>
+        <form id="register-form" novalidate>
+          <!-- Optional profile photo upload -->
+          <div class="avatar-upload-row">
+            <div class="avatar-preview-circle" id="reg-avatar-preview">?</div>
+            <div class="avatar-upload-meta">
+              <label for="reg-avatar-input" class="btn btn-gold-soft btn-sm upload-btn-label">
+                Upload Your Pic
+              </label>
+              <input id="reg-avatar-input" type="file" accept="image/*" class="hidden" />
+              <button type="button" id="btn-reg-avatar-clear" class="link-btn tiny hidden">Remove</button>
+              <span class="tiny muted">Shown in your portal &amp; cousin lobby (optional)</span>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="reg-pin">Your 4-Digit PIN</label>
+            <div class="input-with-toggle">
+              <input id="reg-pin" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" placeholder="••••" autocomplete="new-password" required />
+              <button type="button" class="eye-btn" data-toggle-pw="reg-pin">Show</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="reg-pin-confirm">Confirm 4-Digit PIN</label>
+            <div class="input-with-toggle">
+              <input id="reg-pin-confirm" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" placeholder="••••" autocomplete="new-password" required />
+              <button type="button" class="eye-btn" data-toggle-pw="reg-pin-confirm">Show</button>
+            </div>
+          </div>
+          <p id="reg-error" class="form-error hidden" role="alert"></p>
+          <button type="submit" id="btn-reg-submit" class="btn btn-primary btn-block">
+            Create My Portal
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Unlock Portal with PIN -->
+    <div id="modal-login" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-title">
+      <div class="modal-card">
+        <button type="button" class="modal-close" data-close-modal="modal-login" aria-label="Close">×</button>
+        <span class="badge badge-gold">Private Portal</span>
+        <h2 id="login-title">Unlock Portal</h2>
+        <p class="muted small">
+          Enter your 4-digit PIN to view your tasks and message your Chris Child. Make sure nobody is peeking!
+        </p>
+        <div id="login-bio-wrap" class="login-bio-wrap hidden">
+          <button type="button" id="btn-login-bio" class="btn btn-primary btn-block bio-login-btn">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />
+              <path d="M14 13.12c0 2.38 0 6.38-1 8.88" />
+              <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" />
+              <path d="M2 12a10 10 0 0 1 18-6" />
+              <path d="M2 16h.01" />
+              <path d="M21.8 16c.2-2 .131-5.354 0-6" />
+              <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" />
+              <path d="M8.65 22c.21-.66.45-1.32.57-2" />
+              <path d="M9 6.8a6 6 0 0 1 9 5.2v2" />
+            </svg>
+            Unlock with Fingerprint / Face ID
+          </button>
+          <div class="or-divider"><span>or use your 4-digit PIN</span></div>
+        </div>
+
+        <form id="login-form" novalidate>
+          <div class="field-group">
+            <label for="login-pin">Your 4-Digit PIN</label>
+            <div class="input-with-toggle">
+              <input id="login-pin" type="password" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" placeholder="••••" autocomplete="current-password" required />
+              <button type="button" class="eye-btn" data-toggle-pw="login-pin">Show</button>
+            </div>
+          </div>
+          <p id="login-error" class="form-error hidden" role="alert"></p>
+          <button type="submit" id="btn-login-submit" class="btn btn-crimson btn-block">
+            Open My Portal
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL: Host Controls -->
+    <div id="modal-host" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="host-modal-title">
+      <div class="modal-card">
+        <button type="button" class="modal-close" data-close-modal="modal-host" aria-label="Close">×</button>
+        <span class="badge badge-open">Organizer Only</span>
+        <h2 id="host-modal-title">Host Controls</h2>
+        <p class="muted small">
+          Can only reset a forgotten PIN or start the circle over. It can <strong>never</strong> see anyone's Chris Child or tasks.
+        </p>
+
+        <div class="field-group">
+          <label for="host-code-input">Host Control Code</label>
+          <input id="host-code-input" type="text" placeholder="Paste your Host Control Code" autocomplete="off" />
+        </div>
+
+        <div class="host-section">
+          <label>Reset a cousin's forgotten PIN</label>
+          <p class="tiny muted">They will set a new PIN and re-select their Chris Child from their paper slip.</p>
+          <div id="host-member-list" class="host-member-list"></div>
+        </div>
+
+        <div class="host-section danger-zone">
+          <label>Start Over Completely</label>
+          <p class="tiny muted">Wipes all portals, selections, and tasks for a brand-new game.</p>
+          <button type="button" id="btn-reset-room" class="btn btn-danger-outline btn-block btn-sm">
+            Reset Entire Circle
+          </button>
+        </div>
+
+        <p id="host-error" class="form-error hidden" role="alert"></p>
+      </div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

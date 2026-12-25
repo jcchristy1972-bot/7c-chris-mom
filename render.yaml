@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: chris-mom-7-cousins
+    runtime: python
+    buildCommand: ""
+    startCommand: python server.py
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.1
+      # Optional (recommended for persistent cloud storage across free-tier restarts):
+      # Create a free Redis DB at upstash.com and paste its REST URL & Token below.
+      # - key: UPSTASH_REDIS_REST_URL
+      #   sync: false
+      # - key: UPSTASH_REDIS_REST_TOKEN
+      #   sync: false
+
