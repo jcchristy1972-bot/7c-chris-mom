@@ -495,8 +495,11 @@
         </p>
 
         <div class="field-group">
-          <label for="host-code-input">Host Control Code</label>
-          <input id="host-code-input" type="text" placeholder="Paste your Host Control Code" autocomplete="off" />
+          <label for="host-code-input">Host Control Code / PIN</label>
+          <div class="input-with-toggle">
+            <input id="host-code-input" type="password" placeholder="Enter Host Control Code or PIN" autocomplete="off" />
+            <button type="button" class="eye-btn" data-toggle-pw="host-code-input">Show</button>
+          </div>
         </div>
 
         <div class="host-section shuffle-zone">

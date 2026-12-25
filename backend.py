@@ -489,9 +489,16 @@ def _find_member(room: dict[str, Any], member_id: str) -> dict[str, Any] | None:
 
 
 def _verify_host(room: dict[str, Any], host_code: Any) -> bool:
-    if not isinstance(host_code, str) or len(host_code) < 6:
+    if not isinstance(host_code, str):
         return False
-    return _verify_secret(host_code.strip(), room["hostSalt"], room["hostVerifier"])
+    candidate = host_code.strip()
+    if len(candidate) < 4:
+        return False
+    # Optional private Vercel env var (never hardcoded in source control)
+    env_host_pin = (os.environ.get("HOST_PIN") or "").strip()
+    if env_host_pin and hmac.compare_digest(candidate, env_host_pin):
+        return True
+    return _verify_secret(candidate, room["hostSalt"], room["hostVerifier"])
 
 
 def _verify_member_auth(member: dict[str, Any], auth_key: Any) -> bool:
