@@ -668,6 +668,28 @@ textarea:focus {
   margin: 0 0 12px;
 }
 
+.shuffle-seal-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  background: #fffaf0;
+  border: 1px solid #e2c588;
+  border-radius: var(--radius-sm);
+}
+
+.shuffle-seal-banner code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  color: var(--emerald-dark);
+}
+
+.shuffle-zone label {
+  color: var(--emerald-dark);
+}
+
 /* Members grid */
 .members-grid {
   display: grid;

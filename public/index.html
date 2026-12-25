@@ -177,6 +177,11 @@
             Tap <strong>your own name</strong> to set your 4-digit PIN or open your private portal.
           </p>
 
+          <div id="shuffle-seal-banner" class="shuffle-seal-banner hidden">
+            <span class="badge badge-gold" id="lobby-round-badge">Reshuffled</span>
+            <span class="tiny muted">Seal: <code id="lobby-seal-code"></code></span>
+          </div>
+
           <div id="members-grid" class="members-grid"></div>
 
           <div class="room-footer-actions">
@@ -289,7 +294,7 @@
                 <div class="child-shield-main">
                   <span id="portal-child-avatar" class="child-shield-avatar">🎁</span>
                   <div>
-                    <span class="mini-label">Your Chris Child</span>
+                    <span class="mini-label" id="portal-child-label">Your Chris Child</span>
                     <div class="child-name-row">
                       <strong id="portal-child-name" class="shielded-name">••••••</strong>
                       <button type="button" id="btn-toggle-child-name" class="eye-inline-btn">Show</button>
@@ -298,6 +303,7 @@
                 </div>
                 <button type="button" id="btn-change-child" class="link-btn small-link">Change</button>
               </div>
+              <p id="portal-seal-note" class="tiny muted center-text hidden" style="margin: -6px 0 12px;"></p>
 
               <!-- Waiting if child hasn't set up PIN yet -->
               <div id="child-not-ready-box" class="info-banner hidden">
@@ -491,6 +497,16 @@
         <div class="field-group">
           <label for="host-code-input">Host Control Code</label>
           <input id="host-code-input" type="text" placeholder="Paste your Host Control Code" autocomplete="off" />
+        </div>
+
+        <div class="host-section shuffle-zone">
+          <label>Reshuffle Secret Children</label>
+          <p id="host-shuffle-status" class="tiny muted">
+            Randomly assigns every cousin a new Chris Child straight inside their portal. Keeps all 4-digit PINs, photos &amp; biometrics — not even the host can see who got whom.
+          </p>
+          <button type="button" id="btn-host-shuffle" class="btn btn-crimson btn-block btn-sm">
+            Shuffle &amp; Assign New Children
+          </button>
         </div>
 
         <div class="host-section">

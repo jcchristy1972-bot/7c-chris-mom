@@ -2,11 +2,13 @@ import {
   assertCryptoAvailable,
   createEncryptedTask,
   createMemberCryptoBundle,
+  createSealedReshuffle,
   decryptHybridEnvelope,
   decryptTaskReply,
   deriveAuthKeyForMember,
   encryptForPublicKey,
   encryptTaskReply,
+  formatShortFingerprint,
   tryDecryptTaskForMe,
   unwrapPrivateKey,
 } from "/crypto.js";
@@ -375,6 +377,15 @@ function renderLobby() {
   } else {
     badge.className = "badge badge-open";
     badge.textContent = "Setting Up";
+  }
+
+  const sealBanner = $("shuffle-seal-banner");
+  if (room.drawRound > 0 && room.commitmentHash) {
+    $("lobby-round-badge").textContent = `Draw Round ${room.drawRound}`;
+    $("lobby-seal-code").textContent = formatShortFingerprint(room.commitmentHash);
+    show(sealBanner);
+  } else {
+    hide(sealBanner);
   }
 
   const grid = $("members-grid");
@@ -950,6 +961,9 @@ function renderIncomingTasks() {
 function renderMyChildPanel() {
   const p = state.portal;
   const childMember = state.room.members.find((m) => m.id === p.child.id);
+  const drawRound = Number(state.room.drawRound || 0);
+  $("portal-child-label").textContent =
+    drawRound > 0 ? `Your Chris Child (Round ${drawRound})` : "Your Chris Child";
   $("portal-child-name").textContent = p.showChildName ? p.child.name : "••••••";
   $("btn-toggle-child-name").textContent = p.showChildName ? "Hide" : "Show";
   const childAv = $("portal-child-avatar");
@@ -957,6 +971,21 @@ function renderMyChildPanel() {
     fillAvatarEl(childAv, p.child.name, childMember?.avatar || null);
   } else {
     childAv.textContent = "🎁";
+  }
+
+  const changeBtn = $("btn-change-child");
+  const sealNote = $("portal-seal-note");
+  if (drawRound > 0) {
+    hide(changeBtn);
+    if (state.room.commitmentHash) {
+      sealNote.textContent = `Assigned by secret shuffle • Seal ${formatShortFingerprint(state.room.commitmentHash)}`;
+      show(sealNote);
+    } else {
+      hide(sealNote);
+    }
+  } else {
+    show(changeBtn);
+    hide(sealNote);
   }
 
   const childReady = Boolean(childMember && childMember.registered && childMember.publicKey);
@@ -1116,7 +1145,73 @@ function openHostModal() {
     });
   }
 
+  // Show shuffle readiness message
+  const shuffleBtn = $("btn-host-shuffle");
+  const shuffleStatus = $("host-shuffle-status");
+  const missing = state.room.members.filter((m) => !m.registered || !m.publicKey).map((m) => m.name);
+  if (missing.length > 0) {
+    shuffleBtn.disabled = true;
+    shuffleStatus.textContent = `Waiting for ${missing.join(", ")} to set a 4-digit PIN before everyone can be reshuffled.`;
+  } else {
+    shuffleBtn.disabled = false;
+    const round = Number(state.room.drawRound || 0);
+    shuffleStatus.textContent = round > 0
+      ? `All ${state.room.members.length} ready! Round ${round} is active. Reshuffling replaces every child privately and clears old tasks (keeps PINs, photos & biometrics).`
+      : `All ${state.room.members.length} ready! Assigns every cousin a secret Chris Child right inside their portal — not even the host can peek.`;
+  }
+
   openModal("modal-host");
+}
+
+async function handleHostShuffle() {
+  const errEl = $("host-error");
+  clearError(errEl);
+  const hostCode = $("host-code-input").value.trim();
+  if (!hostCode) return showError(errEl, "Enter your Host Control Code first.");
+
+  const members = state.room.members;
+  const missing = members.filter((m) => !m.registered || !m.publicKey).map((m) => m.name);
+  if (missing.length > 0) {
+    return showError(errEl, `Waiting for ${missing.join(", ")} to set a 4-digit PIN first.`);
+  }
+
+  const ok = window.confirm(
+    `Shuffle & assign new secret Chris Children to all ${members.length} cousins?\n\n` +
+      "• Nobody gets themselves\n" +
+      "• Every cousin's new child appears privately inside their portal\n" +
+      "• Old tasks are cleared (all PINs, photos & biometrics stay safe)\n" +
+      "• Even you as host will NOT see who got whom"
+  );
+  if (!ok) return;
+
+  const btn = $("btn-host-shuffle");
+  setBtnBusy(btn, true, "Shuffling & encrypting…");
+  try {
+    const { sealedAssignments, commitmentHash } = await createSealedReshuffle(members);
+    const data = await api(`/api/rooms/${encodeURIComponent(state.room.id)}/shuffle`, {
+      method: "POST",
+      body: JSON.stringify({ hostCode, sealedAssignments, commitmentHash }),
+    });
+    saveHostCode(state.room.id, hostCode);
+    state.room = data.room;
+    closeModal("modal-host");
+    if (state.portal) {
+      await refreshPortalData();
+      state.portal.showChildName = false;
+      state.portal.activeTab = "child";
+      renderPortal();
+    } else {
+      renderLobby();
+    }
+    showToast(
+      `Reshuffled (Round ${data.room.drawRound})! Every cousin can now open their portal and tap Show.`,
+      4200
+    );
+  } catch (err) {
+    showError(errEl, err.message || "Could not reshuffle.");
+  } finally {
+    setBtnBusy(btn, false);
+  }
 }
 
 async function handleHostUnlockMember(member) {
@@ -1424,6 +1519,7 @@ function wireEvents() {
   });
 
   $("btn-open-host").addEventListener("click", openHostModal);
+  $("btn-host-shuffle").addEventListener("click", handleHostShuffle);
   $("btn-reset-room").addEventListener("click", handleResetRoom);
   $("btn-new-circle").addEventListener("click", () => {
     setRoomUrl("");

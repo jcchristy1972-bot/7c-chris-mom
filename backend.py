@@ -418,6 +418,15 @@ def _clear_rate_bucket(bucket: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _compute_commitment(sealed_assignments: dict[str, str]) -> str:
+    canonical = json.dumps(
+        sorted(sealed_assignments.items(), key=lambda kv: kv[0]),
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _public_room(room: dict[str, Any]) -> dict[str, Any]:
     members_out = []
     registered_count = 0
@@ -447,6 +456,9 @@ def _public_room(room: dict[str, Any]) -> dict[str, Any]:
         "title": room["title"],
         "note": room.get("note", ""),
         "createdAt": room["createdAt"],
+        "drawRound": int(room.get("drawRound") or 0),
+        "shuffledAt": room.get("shuffledAt"),
+        "commitmentHash": room.get("commitmentHash"),
         "registeredCount": registered_count,
         "totalCount": len(members_out),
         "taskCount": len(task_box),
@@ -575,6 +587,8 @@ def handle_api_request(
                 return _update_avatar(room_id, body, client_ip)
             if action == "child":
                 return _save_child(room_id, body, client_ip)
+            if action == "shuffle":
+                return _shuffle_children(room_id, body, client_ip)
             if action == "tasks":
                 return _send_task(room_id, body, client_ip)
             if action == "unlock-member":
@@ -649,6 +663,9 @@ def _create_room(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         "title": title,
         "note": note,
         "createdAt": _now_iso(),
+        "drawRound": 0,
+        "shuffledAt": None,
+        "commitmentHash": None,
         "hostSalt": host_salt,
         "hostVerifier": host_verifier,
         "members": members,
@@ -780,6 +797,74 @@ def _save_child(room_id: str, body: dict[str, Any], client_ip: str) -> tuple[int
 
         _save_room(room_id, room)
         return _resp(200, {"ok": True, "sealedChild": member["sealedChild"]})
+    finally:
+        _release_room_lock(room_id, lock_token)
+
+
+def _shuffle_children(
+    room_id: str, body: dict[str, Any], client_ip: str
+) -> tuple[int, dict[str, Any]]:
+    """
+    Zero-knowledge reshuffle: replaces every cousin's encrypted `sealedChild`
+    with a fresh ciphertext encrypted client-side under ONLY that cousin's
+    RSA-OAEP public key, clears old tasks/sent-tasks, and keeps all PINs,
+    profile photos, and biometric setups intact.
+    """
+    sealed_assignments = body.get("sealedAssignments")
+    commitment_hash = body.get("commitmentHash")
+    if not isinstance(sealed_assignments, dict) or not isinstance(commitment_hash, str):
+        return _resp(400, {"error": "Missing encrypted assignments or seal fingerprint."})
+
+    host_bucket = f"host:{room_id}:{client_ip}"
+    if not _check_rate_limit(host_bucket, RATE_LIMIT_MAX_FAILS):
+        return _resp(429, {"error": "Too many invalid host code attempts. Wait 5 minutes."})
+
+    lock_token = secrets.token_hex(8)
+    if not _acquire_room_lock(room_id, lock_token):
+        return _resp(409, {"error": "Circle busy. Please try again."})
+    try:
+        room = _load_room(room_id)
+        if not room:
+            return _resp(404, {"error": "Circle not found."})
+        if not _verify_host(room, body.get("hostCode")):
+            _record_rate_hit(host_bucket)
+            return _resp(403, {"error": "Invalid Host Control Code."})
+
+        members = room["members"]
+        missing = [m["name"] for m in members if not m.get("registered") or not m.get("publicKey")]
+        if missing:
+            return _resp(
+                409,
+                {
+                    "error": f"Waiting for {', '.join(missing)} to set a 4-digit PIN before shuffling."
+                },
+            )
+
+        expected_ids = {m["id"] for m in members}
+        if set(sealed_assignments.keys()) != expected_ids:
+            return _resp(
+                400,
+                {"error": "Encrypted assignments must match every cousin exactly once."},
+            )
+
+        for _, env_b64 in sealed_assignments.items():
+            if not _is_valid_base64(env_b64, 128, 8192):
+                return _resp(400, {"error": "One of the encrypted assignments is invalid."})
+
+        computed = _compute_commitment(sealed_assignments)
+        if not hmac.compare_digest(computed, commitment_hash.strip().lower()):
+            return _resp(400, {"error": "Shuffle seal fingerprint mismatch. Please try again."})
+
+        for m in members:
+            m["sealedChild"] = sealed_assignments[m["id"]]
+            m["sealedSentTasks"] = None
+
+        room["taskBox"] = []
+        room["drawRound"] = int(room.get("drawRound") or 0) + 1
+        room["shuffledAt"] = _now_iso()
+        room["commitmentHash"] = computed
+        _save_room(room_id, room)
+        return _resp(200, {"ok": True, "room": _public_room(room)})
     finally:
         _release_room_lock(room_id, lock_token)
 
@@ -1020,6 +1105,9 @@ def _reset_room(
             m["sealedSentTasks"] = None
 
         room["taskBox"] = []
+        room["drawRound"] = 0
+        room["shuffledAt"] = None
+        room["commitmentHash"] = None
         _save_room(room_id, room)
         return _resp(200, {"room": _public_room(room)})
     finally:

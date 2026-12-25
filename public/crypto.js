@@ -369,3 +369,83 @@ export async function decryptTaskReply(replyB64, taskKeyB64) {
     return null;
   }
 }
+
+function secureRandomInt(max) {
+  if (max <= 0) throw new Error("max must be positive");
+  const limit = Math.floor(0x100000000 / max) * max;
+  const buf = new Uint32Array(1);
+  let value;
+  do {
+    crypto.getRandomValues(buf);
+    value = buf[0];
+  } while (value >= limit);
+  return value % max;
+}
+
+/**
+ * Generates a uniformly random derangement so nobody gets themselves.
+ */
+function randomDerangement(members) {
+  const n = members.length;
+  if (n < 2) throw new Error("Need at least 2 cousins to shuffle.");
+  const pool = members.slice();
+  for (let attempt = 0; attempt < 500; attempt++) {
+    for (let i = n - 1; i > 0; i--) {
+      const j = secureRandomInt(i + 1);
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    if (pool.every((m, idx) => m.id !== members[idx].id)) {
+      return pool;
+    }
+  }
+  throw new Error("Could not generate a valid shuffle. Please try again.");
+}
+
+export async function computeCommitmentHash(envelopes) {
+  const sortedPairs = Object.keys(envelopes)
+    .sort()
+    .map((k) => [k, envelopes[k]]);
+  const canonical = JSON.stringify(sortedPairs);
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(canonical));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+/**
+ * Zero-knowledge reshuffle: assigns every cousin a fresh Chris Child (nobody
+ * gets themselves), hybrid-encrypts each assignment with ONLY that cousin's
+ * RSA-OAEP public key, clears plaintext references immediately, and returns
+ * the encrypted map + SHA-256 seal fingerprint.
+ */
+export async function createSealedReshuffle(members) {
+  assertCryptoAvailable();
+  const recipients = randomDerangement(members);
+  const sealedAssignments = {};
+
+  for (let i = 0; i < members.length; i++) {
+    const mom = members[i];
+    const child = recipients[i];
+    if (!mom.publicKey) {
+      throw new Error(`${mom.name} hasn't set up a 4-digit PIN yet.`);
+    }
+    const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(12)));
+    sealedAssignments[mom.id] = await encryptForPublicKey(mom.publicKey, {
+      childId: child.id,
+      childName: child.name,
+      nonce,
+    });
+  }
+
+  // Scrub local plaintext array immediately
+  recipients.length = 0;
+
+  const commitmentHash = await computeCommitmentHash(sealedAssignments);
+  return { sealedAssignments, commitmentHash };
+}
+
+export function formatShortFingerprint(hexHash) {
+  if (!hexHash || typeof hexHash !== "string") return "";
+  const upper = hexHash.slice(0, 12).toUpperCase();
+  return `${upper.slice(0, 4)}-${upper.slice(4, 8)}-${upper.slice(8, 12)}`;
+}
