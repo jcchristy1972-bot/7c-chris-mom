@@ -28,6 +28,8 @@ import json
 import os
 import re
 import secrets
+import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -141,8 +143,15 @@ def _validate_avatar(value: Any) -> tuple[bool, str | None]:
 
 
 # ---------------------------------------------------------------------------
-# Storage Adapter (Upstash/Vercel KV REST or atomic local JSON file)
+# Storage Adapter (REDIS_URL TCP/TLS, Upstash REST, or local JSON file)
 # ---------------------------------------------------------------------------
+
+
+def _redis_url() -> str | None:
+    url = os.environ.get("REDIS_URL") or os.environ.get("KV_URL")
+    if url and url.startswith(("redis://", "rediss://")):
+        return url.strip()
+    return None
 
 
 def _kv_config() -> tuple[str, str] | None:
@@ -153,14 +162,113 @@ def _kv_config() -> tuple[str, str] | None:
     return None
 
 
+def _has_redis() -> bool:
+    return bool(_redis_url() or _kv_config())
+
+
 def storage_backend_name() -> str:
-    return "upstash" if _kv_config() else "file"
+    if _redis_url():
+        return "redis"
+    if _kv_config():
+        return "upstash"
+    return "file"
+
+
+def _resp_encode(*args: str) -> bytes:
+    parts = [f"*{len(args)}\r\n".encode("ascii")]
+    for arg in args:
+        raw = str(arg).encode("utf-8")
+        parts.append(f"${len(raw)}\r\n".encode("ascii"))
+        parts.append(raw + b"\r\n")
+    return b"".join(parts)
+
+
+def _resp_read_exact(rfile: Any, n: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = n
+    while remaining > 0:
+        chunk = rfile.read(remaining)
+        if not chunk:
+            raise RuntimeError("Redis connection closed unexpectedly")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _resp_read(rfile: Any) -> Any:
+    line = rfile.readline()
+    if not line:
+        raise RuntimeError("Redis connection closed unexpectedly")
+    prefix = line[:1]
+    body = line[1:].rstrip(b"\r\n")
+    if prefix == b"+":
+        return body.decode("utf-8", errors="replace")
+    if prefix == b"-":
+        raise RuntimeError(f"Redis error: {body.decode('utf-8', errors='replace')}")
+    if prefix == b":":
+        return int(body)
+    if prefix == b"$":
+        length = int(body)
+        if length < 0:
+            return None
+        data = _resp_read_exact(rfile, length)
+        _resp_read_exact(rfile, 2)  # Consume trailing CRLF
+        return data.decode("utf-8", errors="replace")
+    if prefix == b"*":
+        count = int(body)
+        if count < 0:
+            return None
+        return [_resp_read(rfile) for _ in range(count)]
+    raise RuntimeError(f"Unexpected Redis reply prefix: {prefix!r}")
+
+
+def _redis_tcp_command(*args: str) -> Any:
+    raw_url = _redis_url()
+    if not raw_url:
+        raise RuntimeError("REDIS_URL is not configured")
+    parsed = urllib.parse.urlparse(raw_url)
+    host = parsed.hostname
+    if not host:
+        raise RuntimeError("REDIS_URL missing hostname")
+    use_tls = parsed.scheme == "rediss"
+    port = parsed.port or (6380 if use_tls else 6379)
+    username = urllib.parse.unquote(parsed.username) if parsed.username else None
+    password = urllib.parse.unquote(parsed.password) if parsed.password else None
+    db_str = parsed.path.lstrip("/") if parsed.path else ""
+    db_index = int(db_str) if db_str.isdigit() else 0
+
+    sock = socket.create_connection((host, port), timeout=6)
+    try:
+        sock.settimeout(6)
+        if use_tls:
+            ctx = ssl.create_default_context()
+            sock = ctx.wrap_socket(sock, server_hostname=host)
+        rfile = sock.makefile("rb")
+        try:
+            if password:
+                auth_cmd = ("AUTH", username, password) if username else ("AUTH", password)
+                sock.sendall(_resp_encode(*auth_cmd))
+                _resp_read(rfile)
+            if db_index > 0:
+                sock.sendall(_resp_encode("SELECT", str(db_index)))
+                _resp_read(rfile)
+            sock.sendall(_resp_encode(*args))
+            return _resp_read(rfile)
+        finally:
+            rfile.close()
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
 
 
 def _kv_command(*args: str) -> Any:
+    if _redis_url():
+        return _redis_tcp_command(*args)
     cfg = _kv_config()
     if cfg is None:
-        raise RuntimeError("KV is not configured")
+        raise RuntimeError("Redis/KV is not configured")
     url, token = cfg
     req = urllib.request.Request(
         url,
@@ -219,7 +327,7 @@ def _room_key(room_id: str) -> str:
 
 
 def _load_room(room_id: str) -> dict[str, Any] | None:
-    if _kv_config():
+    if _has_redis():
         raw = _kv_command("GET", _room_key(room_id))
         if not raw:
             return None
@@ -231,7 +339,7 @@ def _load_room(room_id: str) -> dict[str, Any] | None:
 
 
 def _save_room(room_id: str, room: dict[str, Any]) -> None:
-    if _kv_config():
+    if _has_redis():
         _kv_command("SET", _room_key(room_id), json.dumps(room, ensure_ascii=False), "EX", str(180 * 86400))
         return
     with _FILE_LOCK:
@@ -241,14 +349,14 @@ def _save_room(room_id: str, room: dict[str, Any]) -> None:
 
 
 def _acquire_room_lock(room_id: str, token: str) -> bool:
-    if not _kv_config():
+    if not _has_redis():
         return True
     res = _kv_command("SET", f"chrismom:lock:{room_id}", token, "NX", "EX", "5")
     return res == "OK"
 
 
 def _release_room_lock(room_id: str, token: str) -> None:
-    if not _kv_config():
+    if not _has_redis():
         return
     lock_key = f"chrismom:lock:{room_id}"
     try:
@@ -264,7 +372,7 @@ def _release_room_lock(room_id: str, token: str) -> None:
 
 
 def _check_rate_limit(bucket: str, limit: int, window_sec: int = RATE_LIMIT_WINDOW_SEC) -> bool:
-    if _kv_config():
+    if _has_redis():
         try:
             count = _kv_command("GET", f"chrismom:rl:{bucket}")
             return count is None or int(count) < limit
@@ -278,7 +386,7 @@ def _check_rate_limit(bucket: str, limit: int, window_sec: int = RATE_LIMIT_WIND
 
 
 def _record_rate_hit(bucket: str, window_sec: int = RATE_LIMIT_WINDOW_SEC) -> None:
-    if _kv_config():
+    if _has_redis():
         try:
             key = f"chrismom:rl:{bucket}"
             val = _kv_command("INCR", key)
@@ -295,7 +403,7 @@ def _record_rate_hit(bucket: str, window_sec: int = RATE_LIMIT_WINDOW_SEC) -> No
 
 
 def _clear_rate_bucket(bucket: str) -> None:
-    if _kv_config():
+    if _has_redis():
         try:
             _kv_command("DEL", f"chrismom:rl:{bucket}")
         except Exception:
