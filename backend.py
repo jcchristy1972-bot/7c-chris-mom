@@ -55,6 +55,9 @@ MAX_TITLE_LEN = 80
 MAX_NOTE_LEN = 120
 MAX_LABEL_LEN = 24
 MAX_TASKS_PER_ROOM = 300
+MAX_WALL_ITEMS = 200
+MAX_WALL_TEXT_LEN = 320
+WALL_REACTIONS = ("cheer", "laugh", "fire")
 MAX_BODY_BYTES = 256 * 1024  # 256 KB max JSON payload
 MAX_AVATAR_LEN = 65_536  # ~48 KB base64 JPEG data URL (160x160 square)
 AVATAR_DATA_URL_RE = re.compile(r"^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
@@ -450,6 +453,7 @@ def _public_room(room: dict[str, Any]) -> dict[str, Any]:
 
     task_box = room.get("taskBox") or []
     completed_count = sum(1 for t in task_box if t.get("done"))
+    wall_items = _public_santa_wall(room)
 
     return {
         "id": room["id"],
@@ -463,9 +467,35 @@ def _public_room(room: dict[str, Any]) -> dict[str, Any]:
         "totalCount": len(members_out),
         "taskCount": len(task_box),
         "completedTaskCount": completed_count,
+        "wallCount": len(wall_items),
+        "santaWall": wall_items,
         "members": members_out,
         "storage": storage_backend_name(),
     }
+
+
+def _public_santa_wall(room: dict[str, Any]) -> list[dict[str, Any]]:
+    """Anonymous public Santa Wall — never stores sender, recipient, or timestamp."""
+    out: list[dict[str, Any]] = []
+    for item in room.get("santaWall") or []:
+        rx = item.get("reactions") or {}
+        out.append(
+            {
+                "id": item["id"],
+                "text": item.get("text", ""),
+                "dayLabel": item.get("dayLabel", ""),
+                "isTask": bool(item.get("isTask", True)),
+                "done": bool(item.get("done", False)),
+                "edited": bool(item.get("edited", False)),
+                "replyNote": item.get("replyNote", ""),
+                "reactions": {
+                    "cheer": int(rx.get("cheer", 0)),
+                    "laugh": int(rx.get("laugh", 0)),
+                    "fire": int(rx.get("fire", 0)),
+                },
+            }
+        )
+    return out
 
 
 def _public_task_box(room: dict[str, Any]) -> list[dict[str, Any]]:
@@ -475,6 +505,7 @@ def _public_task_box(room: dict[str, Any]) -> list[dict[str, Any]]:
             "id": t["id"],
             "envelope": t["envelope"],
             "done": bool(t.get("done")),
+            "edited": bool(t.get("edited", False)),
             "replyCiphertext": t.get("replyCiphertext"),
         }
         for t in (room.get("taskBox") or [])
@@ -598,6 +629,8 @@ def handle_api_request(
                 return _shuffle_children(room_id, body, client_ip)
             if action == "tasks":
                 return _send_task(room_id, body, client_ip)
+            if action == "wall":
+                return _post_wall_item(room_id, body, client_ip)
             if action == "unlock-member":
                 return _unlock_member(room_id, body, client_ip)
             if action == "reset":
@@ -606,6 +639,14 @@ def handle_api_request(
         # /api/rooms/{roomId}/tasks/{taskId}/complete
         if len(parts) == 6 and method == "POST" and parts[3] == "tasks" and parts[5] == "complete":
             return _complete_task(room_id, parts[4], body, client_ip)
+
+        # /api/rooms/{roomId}/tasks/{taskId}/edit
+        if len(parts) == 6 and method == "POST" and parts[3] == "tasks" and parts[5] == "edit":
+            return _edit_task(room_id, parts[4], body, client_ip)
+
+        # /api/rooms/{roomId}/wall/{wallId}/react
+        if len(parts) == 6 and method == "POST" and parts[3] == "wall" and parts[5] == "react":
+            return _react_wall_item(room_id, parts[4], body, client_ip)
 
     return _resp(404, {"error": "Endpoint not found."})
 
@@ -677,6 +718,7 @@ def _create_room(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         "hostVerifier": host_verifier,
         "members": members,
         "taskBox": [],
+        "santaWall": [],
     }
     _save_room(room_id, room)
     return _resp(201, {"room": _public_room(room), "hostCode": host_code})
@@ -867,6 +909,7 @@ def _shuffle_children(
             m["sealedSentTasks"] = None
 
         room["taskBox"] = []
+        room["santaWall"] = []
         room["drawRound"] = int(room.get("drawRound") or 0) + 1
         room["shuffledAt"] = _now_iso()
         room["commitmentHash"] = computed
@@ -917,22 +960,138 @@ def _send_task(room_id: str, body: dict[str, Any], client_ip: str) -> tuple[int,
             return _resp(409, {"error": "Duplicate task ID. Please try again."})
 
         # Insert anonymously at a random index — NO senderId, NO recipientId, NO timestamp
-        new_task = {
+        edit_token_hash = body.get("editTokenHash")
+        new_task: dict[str, Any] = {
             "id": task_id,
             "envelope": envelope,
             "completeTokenHash": complete_token_hash.lower(),
             "done": False,
+            "edited": False,
             "replyCiphertext": None,
         }
+        if isinstance(edit_token_hash, str) and HEX64_RE.match(edit_token_hash):
+            new_task["editTokenHash"] = edit_token_hash.lower()
         insert_idx = secrets.randbelow(len(task_box) + 1)
         task_box.insert(insert_idx, new_task)
 
         # Save mom's private encrypted copy of tasks she sent
         member["sealedSentTasks"] = sealed_sent_tasks
 
+        # Optionally mirror task anonymously onto the shared Santa Wall
+        if body.get("shareToWall"):
+            wall_text = _sanitize_text(body.get("wallText"), MAX_WALL_TEXT_LEN)
+            wall_day = _sanitize_text(body.get("wallDayLabel"), MAX_LABEL_LEN)
+            if wall_text:
+                wall = room.setdefault("santaWall", [])
+                if len(wall) < MAX_WALL_ITEMS and not any(w["id"] == task_id for w in wall):
+                    wall_item = {
+                        "id": task_id,
+                        "text": wall_text,
+                        "dayLabel": wall_day,
+                        "isTask": True,
+                        "done": False,
+                        "replyNote": "",
+                        "reactions": {"cheer": 0, "laugh": 0, "fire": 0},
+                    }
+                    # Random insert index — no senderId, recipientId, or timestamp
+                    wall.insert(secrets.randbelow(len(wall) + 1), wall_item)
+
         _save_room(room_id, room)
         return _resp(
             201,
+            {
+                "ok": True,
+                "room": _public_room(room),
+                "taskBox": _public_task_box(room),
+                "sealedSentTasks": member["sealedSentTasks"],
+            },
+        )
+    finally:
+        _release_room_lock(room_id, lock_token)
+
+
+def _edit_task(
+    room_id: str,
+    task_id: str,
+    body: dict[str, Any],
+    client_ip: str,
+) -> tuple[int, dict[str, Any]]:
+    """
+    Edit a pending secret task. New tasks verify possession of `editToken`
+    against `editTokenHash` so only the Chris Mom who created the task can
+    change it — without storing `senderId` on the task.
+    """
+    if not TASK_ID_RE.match(task_id):
+        return _resp(400, {"error": "Invalid task ID."})
+
+    member_id = body.get("memberId")
+    if not isinstance(member_id, str) or not MEMBER_ID_RE.match(member_id):
+        return _resp(400, {"error": "Invalid member selection."})
+
+    envelope = body.get("envelope")
+    sealed_sent_tasks = body.get("sealedSentTasks")
+    if not _is_valid_base64(envelope, 128, 16384):
+        return _resp(400, {"error": "Invalid encrypted task payload."})
+    if not _is_valid_base64(sealed_sent_tasks, 100, 65536):
+        return _resp(400, {"error": "Invalid encrypted sent-tasks list."})
+
+    lock_token = secrets.token_hex(8)
+    if not _acquire_room_lock(room_id, lock_token):
+        return _resp(409, {"error": "Circle busy. Please try again."})
+    try:
+        room = _load_room(room_id)
+        if not room:
+            return _resp(404, {"error": "Circle not found."})
+        member = _find_member(room, member_id)
+        if not member or not member.get("registered"):
+            return _resp(404, {"error": "Portal not set up yet."})
+
+        ok, err = _check_auth_with_limit(room_id, member, body.get("authKey"), client_ip)
+        if not ok:
+            return err  # type: ignore[return-value]
+
+        target = next((t for t in (room.get("taskBox") or []) if t["id"] == task_id), None)
+        if not target:
+            return _resp(404, {"error": "Task not found."})
+        if target.get("done"):
+            return _resp(409, {"error": "This task is already completed and cannot be edited."})
+
+        expected_edit_hash = target.get("editTokenHash")
+        if expected_edit_hash:
+            edit_token = body.get("editToken")
+            if not isinstance(edit_token, str) or not (12 <= len(edit_token) <= 128):
+                return _resp(403, {"error": "Only the sender can edit this task."})
+            cand_hash = hashlib.sha256(edit_token.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(cand_hash, expected_edit_hash):
+                return _resp(403, {"error": "Only the sender can edit this task."})
+        else:
+            new_edit_hash = body.get("editTokenHash")
+            if isinstance(new_edit_hash, str) and HEX64_RE.match(new_edit_hash):
+                target["editTokenHash"] = new_edit_hash.lower()
+
+        new_complete_hash = body.get("completeTokenHash")
+        if isinstance(new_complete_hash, str) and HEX64_RE.match(new_complete_hash):
+            target["completeTokenHash"] = new_complete_hash.lower()
+
+        target["envelope"] = envelope
+        target["edited"] = True
+        member["sealedSentTasks"] = sealed_sent_tasks
+
+        # Sync matching Santa Wall card if present
+        wall_text = _sanitize_text(body.get("wallText"), MAX_WALL_TEXT_LEN)
+        wall_day = _sanitize_text(body.get("wallDayLabel"), MAX_LABEL_LEN)
+        for w in room.get("santaWall") or []:
+            if w["id"] == task_id:
+                if wall_text:
+                    w["text"] = wall_text
+                if "wallDayLabel" in body:
+                    w["dayLabel"] = wall_day
+                w["edited"] = True
+                break
+
+        _save_room(room_id, room)
+        return _resp(
+            200,
             {
                 "ok": True,
                 "room": _public_room(room),
@@ -995,6 +1154,17 @@ def _complete_task(
         # Never attach member_id to target — stays completely anonymous
         target["done"] = True
         target["replyCiphertext"] = reply_ciphertext
+
+        # Sync Done status on the anonymous Santa Wall if this task is posted there
+        for w in room.get("santaWall") or []:
+            if w["id"] == task_id:
+                w["done"] = True
+                if body.get("shareReplyToWall"):
+                    pub_note = _sanitize_text(body.get("publicReplyNote"), 160)
+                    if pub_note:
+                        w["replyNote"] = pub_note
+                break
+
         _save_room(room_id, room)
         return _resp(
             200,
@@ -1004,6 +1174,106 @@ def _complete_task(
                 "taskBox": _public_task_box(room),
             },
         )
+    finally:
+        _release_room_lock(room_id, lock_token)
+
+
+def _post_wall_item(
+    room_id: str, body: dict[str, Any], client_ip: str
+) -> tuple[int, dict[str, Any]]:
+    """
+    Post an anonymous task or holiday message onto the shared Santa Wall.
+    Requires portal authentication so only cousins can post, but NEVER stores
+    senderId, recipientId, or timestamp on the wall item.
+    """
+    member_id = body.get("memberId")
+    if not isinstance(member_id, str) or not MEMBER_ID_RE.match(member_id):
+        return _resp(400, {"error": "Invalid member selection."})
+
+    text = _sanitize_text(body.get("text"), MAX_WALL_TEXT_LEN)
+    if not text:
+        return _resp(400, {"error": "Write something to post on the Santa Wall."})
+
+    day_label = _sanitize_text(body.get("dayLabel"), MAX_LABEL_LEN)
+    raw_task_id = body.get("taskId")
+    if raw_task_id is not None and raw_task_id != "":
+        if not isinstance(raw_task_id, str) or not TASK_ID_RE.match(raw_task_id):
+            return _resp(400, {"error": "Invalid task ID."})
+        item_id = raw_task_id
+        is_task = True
+    else:
+        item_id = f"w_{secrets.token_hex(6)}"
+        is_task = bool(body.get("isTask", False))
+
+    done = bool(body.get("done", False))
+    reply_note = _sanitize_text(body.get("replyNote"), 160) if done else ""
+
+    lock_token = secrets.token_hex(8)
+    if not _acquire_room_lock(room_id, lock_token):
+        return _resp(409, {"error": "Circle busy. Please try again."})
+    try:
+        room = _load_room(room_id)
+        if not room:
+            return _resp(404, {"error": "Circle not found."})
+        member = _find_member(room, member_id)
+        if not member or not member.get("registered"):
+            return _resp(404, {"error": "Portal not set up yet."})
+
+        ok, err = _check_auth_with_limit(room_id, member, body.get("authKey"), client_ip)
+        if not ok:
+            return err  # type: ignore[return-value]
+
+        wall = room.setdefault("santaWall", [])
+        if any(w["id"] == item_id for w in wall):
+            return _resp(409, {"error": "This task is already on the Santa Wall!"})
+        if len(wall) >= MAX_WALL_ITEMS:
+            return _resp(400, {"error": "The Santa Wall is full for this circle."})
+
+        wall_item = {
+            "id": item_id,
+            "text": text,
+            "dayLabel": day_label,
+            "isTask": is_task,
+            "done": done,
+            "replyNote": reply_note,
+            "reactions": {"cheer": 0, "laugh": 0, "fire": 0},
+        }
+        # Insert anonymously at a random index — no sender, recipient, or timestamp
+        wall.insert(secrets.randbelow(len(wall) + 1), wall_item)
+        _save_room(room_id, room)
+        return _resp(201, {"ok": True, "room": _public_room(room)})
+    finally:
+        _release_room_lock(room_id, lock_token)
+
+
+def _react_wall_item(
+    room_id: str, wall_id: str, body: dict[str, Any], client_ip: str
+) -> tuple[int, dict[str, Any]]:
+    if not TASK_ID_RE.match(wall_id):
+        return _resp(400, {"error": "Invalid wall post ID."})
+    reaction = body.get("reaction")
+    if reaction not in WALL_REACTIONS:
+        return _resp(400, {"error": "Invalid reaction."})
+
+    rl_bucket = f"wreact:{room_id}:{client_ip}"
+    if not _check_rate_limit(rl_bucket, 80, 60):
+        return _resp(429, {"error": "Too many taps at once. Slow down a bit!"})
+    _record_rate_hit(rl_bucket, 60)
+
+    lock_token = secrets.token_hex(8)
+    if not _acquire_room_lock(room_id, lock_token):
+        return _resp(409, {"error": "Busy, try again."})
+    try:
+        room = _load_room(room_id)
+        if not room:
+            return _resp(404, {"error": "Circle not found."})
+        target = next((w for w in (room.get("santaWall") or []) if w["id"] == wall_id), None)
+        if not target:
+            return _resp(404, {"error": "Wall post not found."})
+        rx = target.setdefault("reactions", {"cheer": 0, "laugh": 0, "fire": 0})
+        rx[reaction] = min(int(rx.get(reaction, 0)) + 1, 9999)
+        _save_room(room_id, room)
+        return _resp(200, {"ok": True, "room": _public_room(room)})
     finally:
         _release_room_lock(room_id, lock_token)
 
@@ -1112,6 +1382,7 @@ def _reset_room(
             m["sealedSentTasks"] = None
 
         room["taskBox"] = []
+        room["santaWall"] = []
         room["drawRound"] = 0
         room["shuffledAt"] = None
         room["commitmentHash"] = None

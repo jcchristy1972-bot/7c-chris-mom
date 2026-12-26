@@ -185,12 +185,32 @@
           <div id="members-grid" class="members-grid"></div>
 
           <div class="room-footer-actions">
+            <button type="button" id="btn-lobby-alerts" class="link-btn">🔔 Turn On Alerts</button>
+            <span class="dot-sep" aria-hidden="true">•</span>
             <button type="button" id="btn-share-inline" class="link-btn">Copy Invite Link</button>
             <span class="dot-sep" aria-hidden="true">•</span>
             <button type="button" id="btn-open-host" class="link-btn">Host Controls</button>
             <span class="dot-sep" aria-hidden="true">•</span>
             <button type="button" id="btn-new-circle" class="link-btn">New Circle</button>
           </div>
+        </div>
+
+        <!-- Public Anonymous Santa Wall (visible to all 7 cousins on the lobby) -->
+        <div class="paper-card santa-wall-card">
+          <div class="wall-head">
+            <div>
+              <span class="badge badge-gold">Anonymous Feed</span>
+              <h3>🎄 Santa Wall</h3>
+            </div>
+            <span id="lobby-wall-count" class="muted tiny">0 posts</span>
+          </div>
+          <p class="muted small" style="margin: 0 0 12px;">
+            See tasks &amp; dares shared by Secret Santas — <strong>no names shown</strong>, so nobody knows who got whom!
+          </p>
+          <div id="lobby-wall-empty" class="empty-state compact">
+            <p class="muted small">No tasks on the Santa Wall yet. Unlock your portal to share a task or drop a festive dare!</p>
+          </div>
+          <div id="lobby-wall-list" class="wall-list"></div>
         </div>
       </section>
 
@@ -234,6 +254,19 @@
               <span aria-hidden="true">🔐</span>
               <span id="bio-toggle-label">Enable Fingerprint / Face ID</span>
             </button>
+            <button type="button" id="btn-portal-alerts" class="quick-pill">
+              <span aria-hidden="true">🔔</span>
+              <span id="portal-alerts-label">Enable Alerts</span>
+            </button>
+          </div>
+
+          <!-- In-app Notifications Banner -->
+          <div id="portal-notif-banner" class="notif-banner hidden" role="status" aria-live="polite">
+            <div class="notif-banner-body">
+              <strong id="portal-notif-title">New updates</strong>
+              <ul id="portal-notif-list"></ul>
+            </div>
+            <button type="button" id="btn-dismiss-notifs" class="btn-icon-close" aria-label="Dismiss notifications">×</button>
           </div>
 
           <!-- Sub-view A: Select Chris Child from paper slip -->
@@ -268,13 +301,17 @@
 
           <!-- Sub-view B: Active Game Tabs -->
           <div id="portal-tabs-view" class="hidden">
-            <div class="tab-bar" role="tablist" aria-label="Portal sections">
+            <div class="tab-bar tab-bar-3" role="tablist" aria-label="Portal sections">
               <button type="button" role="tab" id="tab-my-tasks" class="tab-btn is-active" aria-selected="true">
-                Tasks For Me
+                For Me
                 <span id="incoming-badge" class="tab-count hidden">0</span>
               </button>
               <button type="button" role="tab" id="tab-my-child" class="tab-btn" aria-selected="false">
-                My Chris Child
+                My Child
+              </button>
+              <button type="button" role="tab" id="tab-santa-wall" class="tab-btn" aria-selected="false">
+                Santa Wall
+                <span id="wall-badge" class="tab-count wall-count-pill hidden">0</span>
               </button>
             </div>
 
@@ -313,9 +350,17 @@
                 </p>
               </div>
 
+              <!-- One-task-per-day notice (shown after today's task is sent) -->
+              <div id="daily-limit-banner" class="daily-limit-banner hidden">
+                <strong>One task per day limit reached</strong>
+                <p class="tiny">
+                  You already sent today's secret task! You can tap <strong>Edit</strong> on it below if you want to change it, or send a new one tomorrow.
+                </p>
+              </div>
+
               <!-- Task composer -->
               <form id="send-task-form" class="composer-card" novalidate>
-                <label for="task-text-input">Give a Secret Task</label>
+                <label for="task-text-input">Give Today's Secret Task <span class="label-hint">(1 per day • editable)</span></label>
                 <textarea
                   id="task-text-input"
                   rows="3"
@@ -341,6 +386,14 @@
                   </div>
                 </div>
 
+                <label class="wall-checkbox-row" for="chk-share-wall">
+                  <input id="chk-share-wall" type="checkbox" checked />
+                  <span>
+                    <strong>Also post on the Santa Wall</strong>
+                    <small>Anonymous — hides both names, shows only the task &amp; Done status</small>
+                  </span>
+                </label>
+
                 <p id="task-error" class="form-error hidden" role="alert"></p>
                 <button type="submit" id="btn-send-task" class="btn btn-crimson btn-block">
                   Send Secret Task
@@ -358,6 +411,32 @@
                 </div>
                 <div id="sent-tasks-list" class="task-list"></div>
               </div>
+            </div>
+
+            <!-- TAB 3: Shared Anonymous Santa Wall -->
+            <div id="panel-santa-wall" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-santa-wall">
+              <form id="wall-post-form" class="composer-card" novalidate>
+                <label for="wall-text-input">Post Anonymously to Santa Wall</label>
+                <textarea
+                  id="wall-text-input"
+                  rows="2"
+                  maxlength="320"
+                  placeholder="Drop a group dare, clue, or Christmas cheer… (no name shown!)"
+                ></textarea>
+                <p id="wall-error" class="form-error hidden" role="alert"></p>
+                <button type="submit" id="btn-wall-post" class="btn btn-primary btn-block btn-sm">
+                  Post to Santa Wall 🎄
+                </button>
+              </form>
+
+              <div class="sent-header">
+                <h4>Live Santa Wall</h4>
+                <span id="portal-wall-count" class="muted tiny">0 posts</span>
+              </div>
+              <div id="portal-wall-empty" class="empty-state compact">
+                <p class="muted small">Nothing posted yet! Share a task from <strong>For Me</strong> / <strong>My Child</strong> or post above.</p>
+              </div>
+              <div id="portal-wall-list" class="wall-list"></div>
             </div>
           </div>
         </div>

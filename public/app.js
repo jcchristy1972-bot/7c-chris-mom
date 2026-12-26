@@ -9,6 +9,7 @@ import {
   encryptForPublicKey,
   encryptTaskReply,
   formatShortFingerprint,
+  reEncryptTaskForEdit,
   tryDecryptTaskForMe,
   unwrapPrivateKey,
 } from "/crypto.js";
@@ -27,6 +28,221 @@ import {
 
 const STORAGE_LAST_ROOM = "chrismom:lastRoom";
 const STORAGE_HOST_CODE_PREFIX = "chrismom:hostCode:";
+const STORAGE_SEEN_PREFIX = "chrismom:seen:";
+const STORAGE_REACT_PREFIX = "chrismom:rx:";
+const BASE_DOC_TITLE = "Chris Mom & Chris Child — 7 Cousins Secret Portal";
+
+function todayDateKey() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function getSeenKey(roomId, memberId = "lobby") {
+  return `${STORAGE_SEEN_PREFIX}${roomId}:${memberId}`;
+}
+
+function loadSeenSnapshot(roomId, memberId = "lobby") {
+  try {
+    const raw = localStorage.getItem(getSeenKey(roomId, memberId));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSeenSnapshot(roomId, memberId, snap) {
+  try {
+    localStorage.setItem(getSeenKey(roomId, memberId), JSON.stringify(snap));
+  } catch {
+    // ignore
+  }
+}
+
+function hasReacted(roomId, wallId, reaction) {
+  try {
+    return localStorage.getItem(`${STORAGE_REACT_PREFIX}${roomId}:${wallId}:${reaction}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markReacted(roomId, wallId, reaction) {
+  try {
+    localStorage.setItem(`${STORAGE_REACT_PREFIX}${roomId}:${wallId}:${reaction}`, "1");
+  } catch {
+    // ignore
+  }
+}
+
+function isAlertsSupported() {
+  return typeof window !== "undefined" && "Notification" in window;
+}
+
+function updateAlertButtons() {
+  const lobbyBtn = $("btn-lobby-alerts");
+  const portalBtn = $("btn-portal-alerts");
+  const portalLbl = $("portal-alerts-label");
+
+  if (!isAlertsSupported()) {
+    hide(lobbyBtn);
+    hide(portalBtn);
+    return;
+  }
+  const perm = Notification.permission;
+  if (perm === "granted") {
+    if (lobbyBtn) lobbyBtn.textContent = "🔔 Alerts On ✓";
+    if (portalLbl) portalLbl.textContent = "Alerts On ✓";
+    portalBtn?.classList.add("is-enabled");
+  } else if (perm === "denied") {
+    if (lobbyBtn) lobbyBtn.textContent = "🔕 Alerts Blocked";
+    if (portalLbl) portalLbl.textContent = "Alerts Blocked";
+    portalBtn?.classList.remove("is-enabled");
+  } else {
+    if (lobbyBtn) lobbyBtn.textContent = "🔔 Turn On Alerts";
+    if (portalLbl) portalLbl.textContent = "Enable Alerts";
+    portalBtn?.classList.remove("is-enabled");
+  }
+}
+
+async function requestAlertsPermission() {
+  if (!isAlertsSupported()) {
+    showToast("Browser notifications aren't supported on this device.");
+    return;
+  }
+  if (Notification.permission === "granted") {
+    showToast("Alerts are already enabled on this device! 🔔");
+    return;
+  }
+  if (Notification.permission === "denied") {
+    showToast("Notifications are blocked in browser settings. Enable them in site settings.");
+    return;
+  }
+  try {
+    const res = await Notification.requestPermission();
+    updateAlertButtons();
+    if (res === "granted") {
+      showToast("Alerts enabled! You'll be notified about tasks, completions & Santa Wall posts.");
+      try {
+        new Notification("Chris Mom & Chris Child 🎄", {
+          body: "Alerts are on! We'll notify you about new tasks & updates.",
+        });
+      } catch {
+        // ignore if mobile requires ServiceWorker.showNotification
+      }
+    }
+  } catch {
+    showToast("Could not request notification permission.");
+  }
+}
+
+function sendDeviceNotification(title, body) {
+  if (!isAlertsSupported() || Notification.permission !== "granted") return;
+  try {
+    new Notification(title, { body });
+  } catch {
+    // Fallback already handled via in-app banner & toast
+  }
+}
+
+function updateBadgesAndTitle(pendingIncomingCount, unreadCount = 0) {
+  const totalBadge = pendingIncomingCount + unreadCount;
+  document.title = totalBadge > 0 ? `(${totalBadge}) ${BASE_DOC_TITLE}` : BASE_DOC_TITLE;
+  if (typeof navigator !== "undefined" && typeof navigator.setAppBadge === "function") {
+    try {
+      if (totalBadge > 0) navigator.setAppBadge(totalBadge);
+      else navigator.clearAppBadge?.();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function checkRoomNotifications(room, { isPortal = false } = {}) {
+  if (!room) return [];
+  const memberKey = isPortal && state.portal ? state.portal.memberId : "lobby";
+  const wall = room.santaWall || [];
+  const currSnap = {
+    regCount: Number(room.registeredCount || 0),
+    drawRound: Number(room.drawRound || 0),
+    wallIds: wall.map((w) => w.id),
+    wallDoneIds: wall.filter((w) => w.done).map((w) => w.id),
+    incomingIds: isPortal && state.portal ? state.portal.incomingTasks.map((t) => t.taskId) : [],
+    incomingEditedIds: isPortal && state.portal
+      ? state.portal.incomingTasks.filter((t) => t.edited).map((t) => t.taskId)
+      : [],
+    sentDoneIds: isPortal && state.portal
+      ? state.portal.sentTasks.filter((t) => t.done).map((t) => t.taskId)
+      : [],
+  };
+
+  const prev = loadSeenSnapshot(room.id, memberKey);
+  saveSeenSnapshot(room.id, memberKey, currSnap);
+  if (!prev) return [];
+
+  const alerts = [];
+  if (currSnap.regCount > (prev.regCount || 0)) {
+    const diff = currSnap.regCount - (prev.regCount || 0);
+    alerts.push(diff === 1 ? "A cousin joined the circle!" : `${diff} cousins joined the circle!`);
+  }
+  if (currSnap.drawRound > (prev.drawRound || 0)) {
+    alerts.push(`Secret reshuffle Round ${currSnap.drawRound}! Open My Child to peek.`);
+  }
+  const prevWall = new Set(prev.wallIds || []);
+  const newWallCount = currSnap.wallIds.filter((id) => !prevWall.has(id)).length;
+  if (newWallCount > 0) {
+    alerts.push(
+      newWallCount === 1
+        ? "New post on the Santa Wall!"
+        : `${newWallCount} new posts on the Santa Wall!`
+    );
+  }
+  const prevWallDone = new Set(prev.wallDoneIds || []);
+  const newWallDone = currSnap.wallDoneIds.filter((id) => !prevWallDone.has(id)).length;
+  if (newWallDone > 0) {
+    alerts.push(
+      newWallDone === 1
+        ? "A task on the Santa Wall was marked Done!"
+        : `${newWallDone} Santa Wall tasks were marked Done!`
+    );
+  }
+
+  if (isPortal && state.portal) {
+    const prevIn = new Set(prev.incomingIds || []);
+    const newIn = currSnap.incomingIds.filter((id) => !prevIn.has(id)).length;
+    if (newIn > 0) {
+      alerts.push(
+        newIn === 1
+          ? "New secret task for you! Check the For Me tab."
+          : `${newIn} new secret tasks for you!`
+      );
+    }
+    const prevEd = new Set(prev.incomingEditedIds || []);
+    const newEd = currSnap.incomingEditedIds.filter((id) => !prevEd.has(id)).length;
+    if (newEd > 0 && newIn === 0) {
+      alerts.push("Your Chris Mom updated a secret task!");
+    }
+    const prevSentDone = new Set(prev.sentDoneIds || []);
+    const newSentDone = currSnap.sentDoneIds.filter((id) => !prevSentDone.has(id)).length;
+    if (newSentDone > 0) {
+      alerts.push(
+        newSentDone === 1
+          ? "Your Chris Child completed a task!"
+          : `Your Chris Child completed ${newSentDone} tasks!`
+      );
+    }
+  }
+
+  if (alerts.length > 0) {
+    sendDeviceNotification("Chris Mom & Chris Child 🎄", alerts[0]);
+    if (!isPortal) {
+      showToast(`🔔 ${alerts[0]}`, 3800);
+    }
+  }
+  return alerts;
+}
 
 const state = {
   room: null,
@@ -34,7 +250,8 @@ const state = {
   regAvatar: null, // Resized data URL picked during registration
   bioSupported: false,
   draftNames: ["", "", "", "", "", "", ""], // Default 7 cousins
-  portal: null, // { memberId, memberName, avatar, publicKey, authKey, sessionPin, privateKey, child: {id,name}|null, sentTasks: [], incomingTasks: [], taskBox: [], showChildName: false, bioEnabled: false, activeTab: "incoming", pendingChildId: null, changingChild: false, selectedDay: "Anytime" }
+  portal: null,
+  unreadAlerts: [],
   pollTimer: null,
   toastTimer: null,
 };
@@ -218,6 +435,8 @@ function lockAndClearPortal() {
     state.portal.incomingTasks = [];
     state.portal = null;
   }
+  state.unreadAlerts = [];
+  updateBadgesAndTitle(0, 0);
   $("portal-child-name").textContent = "••••••";
   $("portal-child-avatar").textContent = "🎁";
   $("portal-avatar-inner").textContent = "?";
@@ -340,6 +559,7 @@ async function loadRoom(roomId, { silent = false } = {}) {
     state.room = data.room;
     saveLastRoom(data.room);
     if (!state.portal) {
+      checkRoomNotifications(state.room, { isPortal: false });
       renderLobby();
       if (!silent) showView("view-lobby");
     }
@@ -418,6 +638,126 @@ function renderLobby() {
     btn.append(avatar, info, chev);
     btn.addEventListener("click", () => handleLobbyMemberClick(member));
     grid.appendChild(btn);
+  });
+
+  renderWallInto($("lobby-wall-list"), $("lobby-wall-empty"), $("lobby-wall-count"));
+  updateAlertButtons();
+}
+
+function getWallIdsSet() {
+  return new Set(((state.room && state.room.santaWall) || []).map((w) => w.id));
+}
+
+function renderWallInto(listEl, emptyEl, countEl) {
+  if (!listEl || !state.room) return;
+  const items = state.room.santaWall || [];
+  if (countEl) {
+    countEl.textContent = `${items.length} ${items.length === 1 ? "post" : "posts"}`;
+  }
+  listEl.innerHTML = "";
+  if (!items.length) {
+    show(emptyEl);
+    return;
+  }
+  hide(emptyEl);
+
+  const rxDefs = [
+    { key: "cheer", emoji: "🎄" },
+    { key: "laugh", emoji: "😂" },
+    { key: "fire", emoji: "🔥" },
+  ];
+
+  items.forEach((item) => {
+    const card = document.createElement("div");
+    card.className = "wall-item-card" + (item.done ? " is-done" : "");
+
+    const top = document.createElement("div");
+    top.className = "task-card-top";
+    const badges = document.createElement("div");
+    badges.className = "task-badges";
+    const kind = document.createElement("span");
+    kind.className = "badge badge-tag";
+    kind.textContent = item.isTask ? "Secret Task" : "Santa Note";
+    badges.appendChild(kind);
+    if (item.dayLabel) {
+      const tag = document.createElement("span");
+      tag.className = "badge badge-tag";
+      tag.textContent = item.dayLabel;
+      badges.appendChild(tag);
+    }
+    if (item.edited) {
+      const ed = document.createElement("span");
+      ed.className = "badge badge-edited";
+      ed.textContent = "Edited";
+      badges.appendChild(ed);
+    }
+    top.appendChild(badges);
+
+    if (item.isTask) {
+      const status = document.createElement("span");
+      status.className = "badge " + (item.done ? "badge-done" : "badge-pending");
+      status.textContent = item.done ? "Done ✓" : "To Do";
+      top.appendChild(status);
+    }
+
+    const text = document.createElement("p");
+    text.className = "task-text";
+    text.textContent = item.text;
+
+    card.append(top, text);
+
+    if (item.done && item.replyNote) {
+      const reply = document.createElement("div");
+      reply.className = "task-reply-box";
+      const lbl = document.createElement("strong");
+      lbl.textContent = "Chris Child reply";
+      const body = document.createElement("span");
+      body.textContent = item.replyNote;
+      reply.append(lbl, body);
+      card.appendChild(reply);
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "wall-item-footer";
+    const anon = document.createElement("span");
+    anon.className = "tiny muted";
+    anon.textContent = "— Anonymous";
+
+    const rxWrap = document.createElement("div");
+    rxWrap.className = "wall-reactions";
+    const rxCounts = item.reactions || {};
+    rxDefs.forEach(({ key, emoji }) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const reacted = hasReacted(state.room.id, item.id, key);
+      btn.className = "react-btn" + (reacted ? " is-reacted" : "");
+      btn.textContent = `${emoji} ${rxCounts[key] || 0}`;
+      btn.addEventListener("click", async () => {
+        if (hasReacted(state.room.id, item.id, key)) return;
+        btn.disabled = true;
+        try {
+          const data = await api(
+            `/api/rooms/${encodeURIComponent(state.room.id)}/wall/${encodeURIComponent(item.id)}/react`,
+            {
+              method: "POST",
+              body: JSON.stringify({ reaction: key }),
+            }
+          );
+          markReacted(state.room.id, item.id, key);
+          if (data.room) state.room = data.room;
+          renderWallInto($("lobby-wall-list"), $("lobby-wall-empty"), $("lobby-wall-count"));
+          if (state.portal) renderWallInto($("portal-wall-list"), $("portal-wall-empty"), $("portal-wall-count"));
+        } catch (err) {
+          showToast(err.message || "Could not react.");
+          btn.disabled = false;
+        }
+      });
+      rxWrap.appendChild(btn);
+    });
+
+    footer.append(anon, rxWrap);
+    card.appendChild(footer);
+    listEl.appendChild(card);
   });
 }
 
@@ -588,6 +928,7 @@ async function enterPortal(member, pin) {
   };
 
   await decryptPortalData(data.portal);
+  state.unreadAlerts = checkRoomNotifications(state.room, { isPortal: true });
   renderPortal();
   showView("view-portal");
 }
@@ -606,6 +947,10 @@ async function refreshPortalData() {
   if (freshMe) state.portal.avatar = freshMe.avatar || null;
   state.portal.taskBox = data.portal.taskBox || [];
   await decryptPortalData(data.portal);
+  const newAlerts = checkRoomNotifications(state.room, { isPortal: true });
+  if (newAlerts.length > 0) {
+    state.unreadAlerts = [...newAlerts, ...state.unreadAlerts].slice(0, 6);
+  }
   renderPortal();
 }
 
@@ -647,11 +992,12 @@ async function decryptPortalData(portalPayload) {
     sentRecords.map(async (rec) => {
       const boxItem = boxById.get(rec.taskId);
       const done = Boolean(boxItem?.done);
+      const edited = Boolean(boxItem?.edited);
       let replyNote = "";
       if (done && boxItem?.replyCiphertext) {
         replyNote = (await decryptTaskReply(boxItem.replyCiphertext, rec.taskKeyB64)) || "";
       }
-      return { ...rec, done, replyNote };
+      return { ...rec, done, edited, replyNote };
     })
   );
 
@@ -671,6 +1017,7 @@ async function decryptPortalData(portalPayload) {
         taskKeyB64: dec.taskKeyB64,
         completeToken: dec.completeToken,
         done: Boolean(item.done),
+        edited: Boolean(item.edited),
         replyNote,
       });
     }
@@ -701,6 +1048,26 @@ function renderPortal() {
       : "Enable Fingerprint / Face ID";
   } else {
     hide(bioBtn);
+  }
+  updateAlertButtons();
+
+  // Render unread notifications banner
+  const notifBanner = $("portal-notif-banner");
+  if (state.unreadAlerts && state.unreadAlerts.length > 0) {
+    $("portal-notif-title").textContent =
+      state.unreadAlerts.length === 1
+        ? "1 New Update"
+        : `${state.unreadAlerts.length} New Updates`;
+    const ul = $("portal-notif-list");
+    ul.innerHTML = "";
+    state.unreadAlerts.forEach((msg) => {
+      const li = document.createElement("li");
+      li.textContent = msg;
+      ul.appendChild(li);
+    });
+    show(notifBanner);
+  } else {
+    hide(notifBanner);
   }
 
   if (!p.child || p.changingChild) {
@@ -806,20 +1173,24 @@ async function handleConfirmChild() {
 
 function renderPortalTabs() {
   const p = state.portal;
-  const isIncoming = p.activeTab === "incoming";
+  const tab = p.activeTab || "incoming";
+  const isIncoming = tab === "incoming";
+  const isChild = tab === "child";
+  const isWall = tab === "wall";
 
   $("tab-my-tasks").classList.toggle("is-active", isIncoming);
   $("tab-my-tasks").setAttribute("aria-selected", String(isIncoming));
-  $("tab-my-child").classList.toggle("is-active", !isIncoming);
-  $("tab-my-child").setAttribute("aria-selected", String(!isIncoming));
+  $("tab-my-child").classList.toggle("is-active", isChild);
+  $("tab-my-child").setAttribute("aria-selected", String(isChild));
+  $("tab-santa-wall").classList.toggle("is-active", isWall);
+  $("tab-santa-wall").setAttribute("aria-selected", String(isWall));
 
-  if (isIncoming) {
-    show($("panel-my-tasks"));
-    hide($("panel-my-child"));
-  } else {
-    hide($("panel-my-tasks"));
-    show($("panel-my-child"));
-  }
+  if (isIncoming) show($("panel-my-tasks"));
+  else hide($("panel-my-tasks"));
+  if (isChild) show($("panel-my-child"));
+  else hide($("panel-my-child"));
+  if (isWall) show($("panel-santa-wall"));
+  else hide($("panel-santa-wall"));
 
   const pendingIncomingCount = p.incomingTasks.filter((t) => !t.done).length;
   const badge = $("incoming-badge");
@@ -830,8 +1201,46 @@ function renderPortalTabs() {
     hide(badge);
   }
 
+  const wallCount = (state.room?.santaWall || []).length;
+  const wallBadge = $("wall-badge");
+  if (wallCount > 0) {
+    wallBadge.textContent = String(wallCount);
+    show(wallBadge);
+  } else {
+    hide(wallBadge);
+  }
+
+  updateBadgesAndTitle(pendingIncomingCount, (state.unreadAlerts || []).length);
   renderIncomingTasks();
   renderMyChildPanel();
+  renderWallInto($("portal-wall-list"), $("portal-wall-empty"), $("portal-wall-count"));
+}
+
+async function shareExistingTaskToWall(task, btn) {
+  const p = state.portal;
+  if (!p || !state.room) return;
+  setBtnBusy(btn, true, "Posting…");
+  try {
+    const data = await api(`/api/rooms/${encodeURIComponent(state.room.id)}/wall`, {
+      method: "POST",
+      body: JSON.stringify({
+        memberId: p.memberId,
+        authKey: p.authKey,
+        taskId: task.taskId,
+        text: task.text,
+        dayLabel: task.dayLabel || "",
+        isTask: true,
+        done: Boolean(task.done),
+        replyNote: task.done ? task.replyNote || "" : "",
+      }),
+    });
+    if (data.room) state.room = data.room;
+    renderPortalTabs();
+    showToast("Shared anonymously to the Santa Wall! 🎄");
+  } catch (err) {
+    showToast(err.message || "Could not post to Santa Wall.");
+    setBtnBusy(btn, false);
+  }
 }
 
 function renderIncomingTasks() {
@@ -844,6 +1253,8 @@ function renderIncomingTasks() {
     return;
   }
   hide($("incoming-empty"));
+
+  const wallIds = getWallIdsSet();
 
   p.incomingTasks.forEach((task) => {
     const card = document.createElement("div");
@@ -859,6 +1270,12 @@ function renderIncomingTasks() {
       tag.textContent = task.dayLabel;
       badges.appendChild(tag);
     }
+    if (task.edited) {
+      const ed = document.createElement("span");
+      ed.className = "badge badge-edited";
+      ed.textContent = "Edited";
+      badges.appendChild(ed);
+    }
     const status = document.createElement("span");
     status.className = "badge " + (task.done ? "badge-done" : "badge-pending");
     status.textContent = task.done ? "Done ✓" : "To Do";
@@ -869,6 +1286,8 @@ function renderIncomingTasks() {
     text.textContent = task.text;
 
     card.append(top, text);
+
+    const onWall = wallIds.has(task.taskId);
 
     if (task.done) {
       if (task.replyNote) {
@@ -895,6 +1314,20 @@ function renderIncomingTasks() {
       noteInput.type = "text";
       noteInput.maxLength = 160;
       noteInput.placeholder = "Optional note for your Chris Mom (e.g. Done! 😄)";
+      form.appendChild(noteInput);
+
+      let shareReplyChk = null;
+      if (onWall) {
+        const chkLabel = document.createElement("label");
+        chkLabel.className = "inline-chk";
+        shareReplyChk = document.createElement("input");
+        shareReplyChk.type = "checkbox";
+        const span = document.createElement("span");
+        span.textContent = "Also show my note on the Santa Wall (anonymous)";
+        chkLabel.append(shareReplyChk, span);
+        form.appendChild(chkLabel);
+      }
+
       const submitRow = document.createElement("div");
       submitRow.className = "confirm-btn-row";
       submitRow.style.justifyContent = "flex-start";
@@ -908,7 +1341,7 @@ function renderIncomingTasks() {
       confirmBtn.textContent = "Confirm Done";
 
       submitRow.append(confirmBtn, cancelBtn);
-      form.append(noteInput, submitRow);
+      form.appendChild(submitRow);
 
       doneBtn.addEventListener("click", () => {
         hide(actions);
@@ -923,10 +1356,8 @@ function renderIncomingTasks() {
         e.preventDefault();
         setBtnBusy(confirmBtn, true, "Sending…");
         try {
-          const replyCiphertext = await encryptTaskReply(
-            task.taskKeyB64,
-            noteInput.value.trim()
-          );
+          const noteVal = noteInput.value.trim();
+          const replyCiphertext = await encryptTaskReply(task.taskKeyB64, noteVal);
           const data = await api(
             `/api/rooms/${encodeURIComponent(state.room.id)}/tasks/${encodeURIComponent(task.taskId)}/complete`,
             {
@@ -936,12 +1367,14 @@ function renderIncomingTasks() {
                 authKey: p.authKey,
                 completeToken: task.completeToken,
                 replyCiphertext,
+                shareReplyToWall: Boolean(shareReplyChk?.checked),
+                publicReplyNote: shareReplyChk?.checked ? noteVal : "",
               }),
             }
           );
           if (data.room) state.room = data.room;
           task.done = true;
-          task.replyNote = noteInput.value.trim();
+          task.replyNote = noteVal;
           renderPortalTabs();
           showToast("Task marked done! Your Chris Mom can see your update. ✓");
         } catch (err) {
@@ -953,6 +1386,24 @@ function renderIncomingTasks() {
       actions.appendChild(doneBtn);
       card.append(actions, form);
     }
+
+    // One-tap share to Santa Wall (works for existing tasks too!)
+    const shareRow = document.createElement("div");
+    shareRow.className = "wall-share-inline";
+    if (onWall) {
+      const pill = document.createElement("span");
+      pill.className = "wall-shared-pill";
+      pill.textContent = "On Santa Wall ✓";
+      shareRow.appendChild(pill);
+    } else {
+      const shareBtn = document.createElement("button");
+      shareBtn.type = "button";
+      shareBtn.className = "link-btn small-link";
+      shareBtn.textContent = "🎄 Share to Santa Wall";
+      shareBtn.addEventListener("click", () => shareExistingTaskToWall(task, shareBtn));
+      shareRow.appendChild(shareBtn);
+    }
+    card.appendChild(shareRow);
 
     list.appendChild(card);
   });
@@ -989,12 +1440,21 @@ function renderMyChildPanel() {
   }
 
   const childReady = Boolean(childMember && childMember.registered && childMember.publicKey);
-  if (childReady) {
-    hide($("child-not-ready-box"));
-    show($("send-task-form"));
-  } else {
+  const todayKey = todayDateKey();
+  const sentToday = p.sentTasks.some((t) => t.sentDate === todayKey);
+
+  if (!childReady) {
     show($("child-not-ready-box"));
+    hide($("daily-limit-banner"));
     hide($("send-task-form"));
+  } else if (sentToday) {
+    hide($("child-not-ready-box"));
+    show($("daily-limit-banner"));
+    hide($("send-task-form"));
+  } else {
+    hide($("child-not-ready-box"));
+    hide($("daily-limit-banner"));
+    show($("send-task-form"));
   }
 
   // Sent tasks list
@@ -1006,6 +1466,8 @@ function renderMyChildPanel() {
     return;
   }
   hide($("sent-empty"));
+
+  const wallIds = getWallIdsSet();
 
   // Show newest first
   p.sentTasks
@@ -1024,6 +1486,12 @@ function renderMyChildPanel() {
         tag.className = "badge badge-tag";
         tag.textContent = t.dayLabel;
         badges.appendChild(tag);
+      }
+      if (t.edited) {
+        const ed = document.createElement("span");
+        ed.className = "badge badge-edited";
+        ed.textContent = "Edited";
+        badges.appendChild(ed);
       }
       const status = document.createElement("span");
       status.className = "badge " + (t.done ? "badge-done" : "badge-pending");
@@ -1047,6 +1515,137 @@ function renderMyChildPanel() {
         card.appendChild(reply);
       }
 
+      // Action row: Edit (pending only) + Share to Santa Wall
+      const actionRow = document.createElement("div");
+      actionRow.className = "wall-share-inline";
+
+      let editForm = null;
+      if (!t.done && childReady) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-gold-soft btn-sm";
+        editBtn.textContent = "Edit";
+
+        editForm = document.createElement("form");
+        editForm.className = "edit-task-form hidden";
+        const ta = document.createElement("textarea");
+        ta.rows = 2;
+        ta.maxLength = 280;
+        ta.value = t.text;
+        const btnRow = document.createElement("div");
+        btnRow.className = "confirm-btn-row";
+        btnRow.style.justifyContent = "flex-start";
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "submit";
+        saveBtn.className = "btn btn-primary btn-sm";
+        saveBtn.textContent = "Save Changes";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-gold-soft btn-sm";
+        cancelBtn.textContent = "Cancel";
+        btnRow.append(saveBtn, cancelBtn);
+        editForm.append(ta, btnRow);
+
+        editBtn.addEventListener("click", () => {
+          ta.value = t.text;
+          hide(actionRow);
+          hide(text);
+          show(editForm);
+          ta.focus();
+        });
+        cancelBtn.addEventListener("click", () => {
+          hide(editForm);
+          show(text);
+          show(actionRow);
+        });
+        editForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const newText = ta.value.trim();
+          if (!newText) return showToast("Task text cannot be empty.");
+          setBtnBusy(saveBtn, true, "Saving…");
+          try {
+            const reEnc = await reEncryptTaskForEdit(childMember.publicKey, {
+              taskId: t.taskId,
+              text: newText,
+              dayLabel: t.dayLabel || "",
+              taskKeyB64: t.taskKeyB64,
+              completeToken: t.completeToken,
+              editToken: t.editToken,
+            });
+            const nextRecords = p.sentTasks.map((s) =>
+              s.taskId === t.taskId
+                ? {
+                    taskId: s.taskId,
+                    text: newText,
+                    dayLabel: s.dayLabel || "",
+                    taskKeyB64: s.taskKeyB64,
+                    completeToken: reEnc.completeToken,
+                    editToken: reEnc.editToken,
+                    sentDate: s.sentDate || "",
+                  }
+                : {
+                    taskId: s.taskId,
+                    text: s.text,
+                    dayLabel: s.dayLabel || "",
+                    taskKeyB64: s.taskKeyB64,
+                    completeToken: s.completeToken,
+                    editToken: s.editToken,
+                    sentDate: s.sentDate || "",
+                  }
+            );
+            const sealedSentTasks = await encryptForPublicKey(p.publicKey, {
+              tasks: nextRecords,
+            });
+            const data = await api(
+              `/api/rooms/${encodeURIComponent(state.room.id)}/tasks/${encodeURIComponent(t.taskId)}/edit`,
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  memberId: p.memberId,
+                  authKey: p.authKey,
+                  envelope: reEnc.envelope,
+                  completeTokenHash: reEnc.completeTokenHash,
+                  editToken: t.editToken || "",
+                  editTokenHash: reEnc.editTokenHash,
+                  sealedSentTasks,
+                  wallText: newText,
+                  wallDayLabel: t.dayLabel || "",
+                }),
+              }
+            );
+            if (data.room) state.room = data.room;
+            t.text = newText;
+            t.edited = true;
+            t.completeToken = reEnc.completeToken;
+            t.editToken = reEnc.editToken;
+            renderPortalTabs();
+            showToast("Task updated! Your Chris Child will see the new version.");
+          } catch (err) {
+            showToast(err.message || "Could not edit task.");
+            setBtnBusy(saveBtn, false);
+          }
+        });
+
+        actionRow.appendChild(editBtn);
+      }
+
+      if (wallIds.has(t.taskId)) {
+        const pill = document.createElement("span");
+        pill.className = "wall-shared-pill";
+        pill.textContent = "On Santa Wall ✓";
+        actionRow.appendChild(pill);
+      } else {
+        const shareBtn = document.createElement("button");
+        shareBtn.type = "button";
+        shareBtn.className = "link-btn small-link";
+        shareBtn.textContent = "🎄 Share to Santa Wall";
+        shareBtn.addEventListener("click", () => shareExistingTaskToWall(t, shareBtn));
+        actionRow.appendChild(shareBtn);
+      }
+
+      card.appendChild(actionRow);
+      if (editForm) card.appendChild(editForm);
+
       list.appendChild(card);
     });
 }
@@ -1059,6 +1658,11 @@ async function handleSendTask(e) {
   const p = state.portal;
   if (!p || !p.child) return;
 
+  const todayKey = todayDateKey();
+  if (p.sentTasks.some((t) => t.sentDate === todayKey)) {
+    return showError(errEl, "You already sent today's task! Tap Edit on it below to change it.");
+  }
+
   const text = $("task-text-input").value.trim();
   if (!text) return showError(errEl, "Write a task before sending!");
 
@@ -1067,19 +1671,24 @@ async function handleSendTask(e) {
     return showError(errEl, "Your Chris Child needs to set up their portal PIN first.");
   }
 
+  const shareToWall = Boolean($("chk-share-wall")?.checked);
   const btn = $("btn-send-task");
   setBtnBusy(btn, true, "Encrypting & dropping task…");
   try {
     const encrypted = await createEncryptedTask(childMember.publicKey, {
       text,
       dayLabel: p.selectedDay,
+      sentDate: todayKey,
     });
     const nextRecords = [
       ...p.sentTasks.map((s) => ({
         taskId: s.taskId,
         text: s.text,
-        dayLabel: s.dayLabel,
+        dayLabel: s.dayLabel || "",
         taskKeyB64: s.taskKeyB64,
+        completeToken: s.completeToken,
+        editToken: s.editToken,
+        sentDate: s.sentDate || "",
       })),
       encrypted.sentRecord,
     ];
@@ -1095,17 +1704,58 @@ async function handleSendTask(e) {
         taskId: encrypted.taskId,
         envelope: encrypted.envelope,
         completeTokenHash: encrypted.completeTokenHash,
+        editTokenHash: encrypted.editTokenHash,
         sealedSentTasks,
+        shareToWall,
+        wallText: shareToWall ? text : "",
+        wallDayLabel: shareToWall ? p.selectedDay : "",
       }),
     });
 
     if (data.room) state.room = data.room;
-    p.sentTasks.push({ ...encrypted.sentRecord, done: false, replyNote: "" });
+    p.sentTasks.push({ ...encrypted.sentRecord, done: false, edited: false, replyNote: "" });
     $("task-text-input").value = "";
-    renderMyChildPanel();
-    showToast("Secret task dropped anonymously! 🎁");
+    renderPortalTabs();
+    showToast(
+      shareToWall
+        ? "Secret task sent & posted anonymously on the Santa Wall! 🎄"
+        : "Secret task dropped anonymously! 🎁"
+    );
   } catch (err) {
     showError(errEl, err.message || "Could not send task.");
+  } finally {
+    setBtnBusy(btn, false);
+  }
+}
+
+async function handleWallPost(e) {
+  e.preventDefault();
+  const errEl = $("wall-error");
+  clearError(errEl);
+  const p = state.portal;
+  if (!p || !state.room) return;
+
+  const text = $("wall-text-input").value.trim();
+  if (!text) return showError(errEl, "Write something to post on the Santa Wall!");
+
+  const btn = $("btn-wall-post");
+  setBtnBusy(btn, true, "Posting…");
+  try {
+    const data = await api(`/api/rooms/${encodeURIComponent(state.room.id)}/wall`, {
+      method: "POST",
+      body: JSON.stringify({
+        memberId: p.memberId,
+        authKey: p.authKey,
+        text,
+        isTask: false,
+      }),
+    });
+    if (data.room) state.room = data.room;
+    $("wall-text-input").value = "";
+    renderPortalTabs();
+    showToast("Posted anonymously to the Santa Wall! 🎄");
+  } catch (err) {
+    showError(errEl, err.message || "Could not post.");
   } finally {
     setBtnBusy(btn, false);
   }
@@ -1483,6 +2133,20 @@ function wireEvents() {
     if (!state.portal) return;
     state.portal.activeTab = "child";
     renderPortalTabs();
+  });
+  $("tab-santa-wall").addEventListener("click", () => {
+    if (!state.portal) return;
+    state.portal.activeTab = "wall";
+    renderPortalTabs();
+  });
+  $("wall-post-form").addEventListener("submit", handleWallPost);
+  $("btn-lobby-alerts").addEventListener("click", requestAlertsPermission);
+  $("btn-portal-alerts").addEventListener("click", requestAlertsPermission);
+  $("btn-dismiss-notifs").addEventListener("click", () => {
+    state.unreadAlerts = [];
+    hide($("portal-notif-banner"));
+    const pendingIn = state.portal ? state.portal.incomingTasks.filter((t) => !t.done).length : 0;
+    updateBadgesAndTitle(pendingIn, 0);
   });
 
   $("btn-toggle-child-name").addEventListener("click", () => {

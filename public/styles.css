@@ -1103,6 +1103,219 @@ textarea:focus {
   margin-bottom: 18px;
 }
 
+.tab-bar-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.tab-bar-3 .tab-btn {
+  padding: 10px 6px;
+  font-size: 0.82rem;
+}
+
+.wall-count-pill {
+  background: var(--emerald);
+}
+
+/* Santa Wall */
+.santa-wall-card {
+  background: linear-gradient(180deg, #fffdf8 0%, #f5ecdc 100%);
+  border-color: #dec698;
+}
+
+.wall-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.wall-head h3 {
+  margin: 6px 0 0;
+  font-family: var(--font-serif);
+  font-size: 1.38rem;
+  color: var(--emerald-dark);
+}
+
+.wall-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wall-item-card {
+  padding: 13px 14px;
+  background: #ffffff;
+  border: 1.5px solid #e1d5bf;
+  border-radius: var(--radius-md);
+}
+
+.wall-item-card.is-done {
+  background: #f2f8f4;
+  border-color: #bad8c6;
+}
+
+.wall-item-footer {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wall-reactions {
+  display: flex;
+  gap: 6px;
+}
+
+.react-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--paper-alt);
+  border: 1px solid #dfd2ba;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.react-btn:active {
+  transform: scale(0.94);
+}
+
+.react-btn.is-reacted {
+  background: #fff2d6;
+  border-color: var(--gold);
+  color: #6f4c0e;
+}
+
+.wall-checkbox-row {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  margin-bottom: 12px;
+  background: #faf5ea;
+  border: 1px dashed #d5c198;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 400 !important;
+}
+
+.wall-checkbox-row input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--emerald);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.wall-checkbox-row strong {
+  display: block;
+  font-size: 0.83rem;
+  color: var(--ink);
+}
+
+.wall-checkbox-row small {
+  display: block;
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  margin-top: 1px;
+}
+
+.wall-share-inline {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wall-shared-pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--emerald);
+}
+
+/* Notifications banner */
+.notif-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: linear-gradient(135deg, #fff8e6 0%, #f8ebd0 100%);
+  border: 1.5px solid #dfbf78;
+  border-radius: var(--radius-md);
+}
+
+.notif-banner-body strong {
+  display: block;
+  font-size: 0.85rem;
+  color: #6b490c;
+  margin-bottom: 4px;
+}
+
+.notif-banner-body ul {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 0.8rem;
+  color: #4f3d1d;
+  line-height: 1.45;
+}
+
+/* One-task-per-day banner & inline editor */
+.daily-limit-banner {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: #f1f6f3;
+  border: 1.5px solid #b9d4c4;
+  border-radius: var(--radius-md);
+  font-size: 0.86rem;
+  color: var(--emerald-dark);
+}
+
+.daily-limit-banner p {
+  margin: 4px 0 0;
+  color: var(--ink-muted);
+}
+
+.badge-edited {
+  background: rgba(124, 89, 24, 0.12);
+  color: #7c5918;
+}
+
+.edit-task-form {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #dfd2bb;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inline-chk {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.inline-chk input[type="checkbox"] {
+  accent-color: var(--emerald);
+  width: 15px;
+  height: 15px;
+}
+
 .tab-btn {
   display: inline-flex;
   align-items: center;

@@ -283,18 +283,25 @@ export async function tryDecryptTaskForMe(envelopeB64, myPrivateKey) {
  * Builds an anonymous task envelope for a Chris Child plus a per-task reply key
  * and secret completion token (server stores only SHA-256 of the token).
  */
-export async function createEncryptedTask(childPublicKeyB64, { text, dayLabel }) {
+export async function createEncryptedTask(childPublicKeyB64, { text, dayLabel, sentDate }) {
   assertCryptoAvailable();
   const taskId = randomId("t");
   const taskKeyBytes = crypto.getRandomValues(new Uint8Array(32));
   const taskKeyB64 = bytesToBase64(taskKeyBytes);
   const completeToken = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  const editToken = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
 
   const tokenHashBuf = await crypto.subtle.digest(
     "SHA-256",
     textEncoder.encode(completeToken)
   );
   const completeTokenHash = bytesToHex(new Uint8Array(tokenHashBuf));
+
+  const editHashBuf = await crypto.subtle.digest(
+    "SHA-256",
+    textEncoder.encode(editToken)
+  );
+  const editTokenHash = bytesToHex(new Uint8Array(editHashBuf));
 
   const payload = {
     taskId,
@@ -309,12 +316,59 @@ export async function createEncryptedTask(childPublicKeyB64, { text, dayLabel })
     taskId,
     envelope,
     completeTokenHash,
+    editTokenHash,
     sentRecord: {
       taskId,
       text: payload.text,
       dayLabel: payload.dayLabel,
       taskKeyB64,
+      completeToken,
+      editToken,
+      sentDate: sentDate || "",
     },
+  };
+}
+
+/**
+ * Re-encrypts an edited pending task for the same Chris Child.
+ * Preserves existing `completeToken` & `editToken` when available (or mints
+ * fresh ones when upgrading a legacy task created before edit support).
+ */
+export async function reEncryptTaskForEdit(
+  childPublicKeyB64,
+  { taskId, text, dayLabel, taskKeyB64, completeToken, editToken }
+) {
+  assertCryptoAvailable();
+  const nextCompleteToken = completeToken || bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  const nextEditToken = editToken || bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+
+  const tokenHashBuf = await crypto.subtle.digest(
+    "SHA-256",
+    textEncoder.encode(nextCompleteToken)
+  );
+  const completeTokenHash = bytesToHex(new Uint8Array(tokenHashBuf));
+
+  const editHashBuf = await crypto.subtle.digest(
+    "SHA-256",
+    textEncoder.encode(nextEditToken)
+  );
+  const editTokenHash = bytesToHex(new Uint8Array(editHashBuf));
+
+  const payload = {
+    taskId,
+    text: text.trim(),
+    dayLabel: (dayLabel || "").trim(),
+    taskKeyB64,
+    completeToken: nextCompleteToken,
+  };
+  const envelope = await encryptForPublicKey(childPublicKeyB64, payload);
+
+  return {
+    envelope,
+    completeToken: nextCompleteToken,
+    completeTokenHash,
+    editToken: nextEditToken,
+    editTokenHash,
   };
 }
 
