@@ -1292,6 +1292,11 @@ textarea:focus {
   color: #7c5918;
 }
 
+.badge-for-child {
+  background: rgba(159, 38, 38, 0.11);
+  color: var(--crimson);
+}
+
 .edit-task-form {
   margin-top: 10px;
   padding-top: 10px;

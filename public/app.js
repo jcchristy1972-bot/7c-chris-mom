@@ -675,10 +675,17 @@ function renderWallInto(listEl, emptyEl, countEl) {
     top.className = "task-card-top";
     const badges = document.createElement("div");
     badges.className = "task-badges";
-    const kind = document.createElement("span");
-    kind.className = "badge badge-tag";
-    kind.textContent = item.isTask ? "Secret Task" : "Santa Note";
-    badges.appendChild(kind);
+    if (item.targetName) {
+      const targetBadge = document.createElement("span");
+      targetBadge.className = "badge badge-for-child";
+      targetBadge.textContent = `🎁 For ${item.targetName}`;
+      badges.appendChild(targetBadge);
+    } else {
+      const kind = document.createElement("span");
+      kind.className = "badge badge-tag";
+      kind.textContent = item.isTask ? "Secret Task" : "Santa Note";
+      badges.appendChild(kind);
+    }
     if (item.dayLabel) {
       const tag = document.createElement("span");
       tag.className = "badge badge-tag";
@@ -710,7 +717,7 @@ function renderWallInto(listEl, emptyEl, countEl) {
       const reply = document.createElement("div");
       reply.className = "task-reply-box";
       const lbl = document.createElement("strong");
-      lbl.textContent = "Chris Child reply";
+      lbl.textContent = item.targetName ? `${item.targetName}'s reply` : "Chris Child reply";
       const body = document.createElement("span");
       body.textContent = item.replyNote;
       reply.append(lbl, body);
@@ -721,7 +728,7 @@ function renderWallInto(listEl, emptyEl, countEl) {
     footer.className = "wall-item-footer";
     const anon = document.createElement("span");
     anon.className = "tiny muted";
-    anon.textContent = "— Anonymous";
+    anon.textContent = item.isTask ? "From: Secret Santa" : "— Secret Santa";
 
     const rxWrap = document.createElement("div");
     rxWrap.className = "wall-reactions";
@@ -1216,7 +1223,7 @@ function renderPortalTabs() {
   renderWallInto($("portal-wall-list"), $("portal-wall-empty"), $("portal-wall-count"));
 }
 
-async function shareExistingTaskToWall(task, btn) {
+async function shareExistingTaskToWall(task, btn, targetName = "") {
   const p = state.portal;
   if (!p || !state.room) return;
   setBtnBusy(btn, true, "Posting…");
@@ -1229,6 +1236,7 @@ async function shareExistingTaskToWall(task, btn) {
         taskId: task.taskId,
         text: task.text,
         dayLabel: task.dayLabel || "",
+        targetName: targetName || "",
         isTask: true,
         done: Boolean(task.done),
         replyNote: task.done ? task.replyNote || "" : "",
@@ -1236,7 +1244,7 @@ async function shareExistingTaskToWall(task, btn) {
     });
     if (data.room) state.room = data.room;
     renderPortalTabs();
-    showToast("Shared anonymously to the Santa Wall! 🎄");
+    showToast("Shared to the Santa Wall! (Your name stays secret) 🎄");
   } catch (err) {
     showToast(err.message || "Could not post to Santa Wall.");
     setBtnBusy(btn, false);
@@ -1400,7 +1408,7 @@ function renderIncomingTasks() {
       shareBtn.type = "button";
       shareBtn.className = "link-btn small-link";
       shareBtn.textContent = "🎄 Share to Santa Wall";
-      shareBtn.addEventListener("click", () => shareExistingTaskToWall(task, shareBtn));
+      shareBtn.addEventListener("click", () => shareExistingTaskToWall(task, shareBtn, p.memberName));
       shareRow.appendChild(shareBtn);
     }
     card.appendChild(shareRow);
@@ -1440,21 +1448,12 @@ function renderMyChildPanel() {
   }
 
   const childReady = Boolean(childMember && childMember.registered && childMember.publicKey);
-  const todayKey = todayDateKey();
-  const sentToday = p.sentTasks.some((t) => t.sentDate === todayKey);
-
-  if (!childReady) {
-    show($("child-not-ready-box"));
-    hide($("daily-limit-banner"));
-    hide($("send-task-form"));
-  } else if (sentToday) {
+  if (childReady) {
     hide($("child-not-ready-box"));
-    show($("daily-limit-banner"));
-    hide($("send-task-form"));
-  } else {
-    hide($("child-not-ready-box"));
-    hide($("daily-limit-banner"));
     show($("send-task-form"));
+  } else {
+    show($("child-not-ready-box"));
+    hide($("send-task-form"));
   }
 
   // Sent tasks list
@@ -1639,7 +1638,7 @@ function renderMyChildPanel() {
         shareBtn.type = "button";
         shareBtn.className = "link-btn small-link";
         shareBtn.textContent = "🎄 Share to Santa Wall";
-        shareBtn.addEventListener("click", () => shareExistingTaskToWall(t, shareBtn));
+        shareBtn.addEventListener("click", () => shareExistingTaskToWall(t, shareBtn, p.child.name));
         actionRow.appendChild(shareBtn);
       }
 
@@ -1658,11 +1657,6 @@ async function handleSendTask(e) {
   const p = state.portal;
   if (!p || !p.child) return;
 
-  const todayKey = todayDateKey();
-  if (p.sentTasks.some((t) => t.sentDate === todayKey)) {
-    return showError(errEl, "You already sent today's task! Tap Edit on it below to change it.");
-  }
-
   const text = $("task-text-input").value.trim();
   if (!text) return showError(errEl, "Write a task before sending!");
 
@@ -1678,7 +1672,7 @@ async function handleSendTask(e) {
     const encrypted = await createEncryptedTask(childMember.publicKey, {
       text,
       dayLabel: p.selectedDay,
-      sentDate: todayKey,
+      sentDate: todayDateKey(),
     });
     const nextRecords = [
       ...p.sentTasks.map((s) => ({
@@ -1709,6 +1703,7 @@ async function handleSendTask(e) {
         shareToWall,
         wallText: shareToWall ? text : "",
         wallDayLabel: shareToWall ? p.selectedDay : "",
+        wallTargetName: shareToWall ? p.child.name : "",
       }),
     });
 

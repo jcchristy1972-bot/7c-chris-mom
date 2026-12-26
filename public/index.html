@@ -205,7 +205,7 @@
             <span id="lobby-wall-count" class="muted tiny">0 posts</span>
           </div>
           <p class="muted small" style="margin: 0 0 12px;">
-            See tasks &amp; dares shared by Secret Santas — <strong>no names shown</strong>, so nobody knows who got whom!
+            See tasks &amp; who they're for — <strong>Chris Mom (sender) stays completely secret!</strong>
           </p>
           <div id="lobby-wall-empty" class="empty-state compact">
             <p class="muted small">No tasks on the Santa Wall yet. Unlock your portal to share a task or drop a festive dare!</p>
@@ -350,17 +350,9 @@
                 </p>
               </div>
 
-              <!-- One-task-per-day notice (shown after today's task is sent) -->
-              <div id="daily-limit-banner" class="daily-limit-banner hidden">
-                <strong>One task per day limit reached</strong>
-                <p class="tiny">
-                  You already sent today's secret task! You can tap <strong>Edit</strong> on it below if you want to change it, or send a new one tomorrow.
-                </p>
-              </div>
-
               <!-- Task composer -->
               <form id="send-task-form" class="composer-card" novalidate>
-                <label for="task-text-input">Give Today's Secret Task <span class="label-hint">(1 per day • editable)</span></label>
+                <label for="task-text-input">Give a Secret Task <span class="label-hint">(editable while pending)</span></label>
                 <textarea
                   id="task-text-input"
                   rows="3"
@@ -390,7 +382,7 @@
                   <input id="chk-share-wall" type="checkbox" checked />
                   <span>
                     <strong>Also post on the Santa Wall</strong>
-                    <small>Anonymous — hides both names, shows only the task &amp; Done status</small>
+                    <small>Shows the task, your child's name &amp; Done status — your name stays secret!</small>
                   </span>
                 </label>
 

@@ -475,7 +475,7 @@ def _public_room(room: dict[str, Any]) -> dict[str, Any]:
 
 
 def _public_santa_wall(room: dict[str, Any]) -> list[dict[str, Any]]:
-    """Anonymous public Santa Wall — never stores sender, recipient, or timestamp."""
+    """Public Santa Wall — shows optional child targetName while keeping Chris Mom secret."""
     out: list[dict[str, Any]] = []
     for item in room.get("santaWall") or []:
         rx = item.get("reactions") or {}
@@ -484,6 +484,7 @@ def _public_santa_wall(room: dict[str, Any]) -> list[dict[str, Any]]:
                 "id": item["id"],
                 "text": item.get("text", ""),
                 "dayLabel": item.get("dayLabel", ""),
+                "targetName": item.get("targetName", ""),
                 "isTask": bool(item.get("isTask", True)),
                 "done": bool(item.get("done", False)),
                 "edited": bool(item.get("edited", False)),
@@ -977,10 +978,11 @@ def _send_task(room_id: str, body: dict[str, Any], client_ip: str) -> tuple[int,
         # Save mom's private encrypted copy of tasks she sent
         member["sealedSentTasks"] = sealed_sent_tasks
 
-        # Optionally mirror task anonymously onto the shared Santa Wall
+        # Optionally mirror task onto the shared Santa Wall (sender stays secret)
         if body.get("shareToWall"):
             wall_text = _sanitize_text(body.get("wallText"), MAX_WALL_TEXT_LEN)
             wall_day = _sanitize_text(body.get("wallDayLabel"), MAX_LABEL_LEN)
+            wall_target = _sanitize_text(body.get("wallTargetName"), MAX_NAME_LEN)
             if wall_text:
                 wall = room.setdefault("santaWall", [])
                 if len(wall) < MAX_WALL_ITEMS and not any(w["id"] == task_id for w in wall):
@@ -988,12 +990,13 @@ def _send_task(room_id: str, body: dict[str, Any], client_ip: str) -> tuple[int,
                         "id": task_id,
                         "text": wall_text,
                         "dayLabel": wall_day,
+                        "targetName": wall_target,
                         "isTask": True,
                         "done": False,
                         "replyNote": "",
                         "reactions": {"cheer": 0, "laugh": 0, "fire": 0},
                     }
-                    # Random insert index — no senderId, recipientId, or timestamp
+                    # Random insert index — no senderId or timestamp
                     wall.insert(secrets.randbelow(len(wall) + 1), wall_item)
 
         _save_room(room_id, room)
@@ -1195,6 +1198,7 @@ def _post_wall_item(
         return _resp(400, {"error": "Write something to post on the Santa Wall."})
 
     day_label = _sanitize_text(body.get("dayLabel"), MAX_LABEL_LEN)
+    target_name = _sanitize_text(body.get("targetName"), MAX_NAME_LEN)
     raw_task_id = body.get("taskId")
     if raw_task_id is not None and raw_task_id != "":
         if not isinstance(raw_task_id, str) or not TASK_ID_RE.match(raw_task_id):
@@ -1233,12 +1237,13 @@ def _post_wall_item(
             "id": item_id,
             "text": text,
             "dayLabel": day_label,
+            "targetName": target_name,
             "isTask": is_task,
             "done": done,
             "replyNote": reply_note,
             "reactions": {"cheer": 0, "laugh": 0, "fire": 0},
         }
-        # Insert anonymously at a random index — no sender, recipient, or timestamp
+        # Insert at a random index — Chris Mom (senderId) & timestamp never stored
         wall.insert(secrets.randbelow(len(wall) + 1), wall_item)
         _save_room(room_id, room)
         return _resp(201, {"ok": True, "room": _public_room(room)})
